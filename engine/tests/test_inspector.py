@@ -229,6 +229,52 @@ def test_unicode_escapes() -> None:
     assert write(value, "😀") == "\\uD83D\\uDE00"
 
 
+@pytest.mark.parametrize("decode_steps", [None, ["unicode_escape"]])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_unicode_escapes_in_properties_response(decode_steps, newline) -> None:
+    value = newline.join([
+        "HTTP/1.1 200 200",
+        "Content-Type: application/x-msdownload;charset=UTF-8",
+        "",
+        r"# globals.properties : \uc2dc\uc2a4\ud15c",
+        r"# key = value \uad6c\uc870\uc785\ub2c8\ub2e4.",
+        r'''# Use '\' or '\\', and "quotes".''',
+        r"path=C:\temp\new\file.txt",
+        r"literal=\xZZ\n\t",
+        "",
+    ])
+    expected = value.replace(r"\uc2dc\uc2a4\ud15c", "시스템").replace(
+        r"\uad6c\uc870\uc785\ub2c8\ub2e4", "구조입니다",
+    )
+
+    result = inspect(value, decode_steps=decode_steps)
+
+    assert result["text"] == expected
+    assert kinds(result) == ["unicode_escape"]
+    assert write(value, expected, decode_steps=decode_steps) == value
+    assert write(value, expected.replace("시스템", "한글"), decode_steps=decode_steps) == (
+        value.replace(r"\uc2dc\uc2a4\ud15c", r"\ud55c\uae00")
+    )
+
+
+@pytest.mark.parametrize("decode_steps", [None, ["unicode_escape"]])
+def test_unicode_escape_surrogate_pair_and_literal_backslashes(decode_steps) -> None:
+    value = r"\ud83d\ude00 \\uad6c 한글"
+
+    assert inspect(value, decode_steps=decode_steps)["text"] == "😀 " + r"\\uad6c 한글"
+
+
+def test_manual_unicode_decoder_preserves_byte_escapes() -> None:
+    assert inspect(r"\uad6c \x41", decode_steps=["unicode_escape"])["text"] == r"구 \x41"
+
+
+@pytest.mark.parametrize("value", [r"\u123", r"\uZZZZ", r"\ud83d", r"\ude00"])
+def test_invalid_unicode_escapes_are_refused_without_returning_surrogates(value) -> None:
+    assert inspect(value)["text"] == value
+    with pytest.raises(InspectError, match="INSPECT_STEP_FAILED:1:unicode_escape"):
+        inspect(value, decode_steps=["unicode_escape"])
+
+
 def test_byte_escapes_go_through_charset_detection() -> None:
     value = "\\xc8\\xab\\xb1\\xe6\\xb5\\xbf"
 
@@ -236,6 +282,57 @@ def test_byte_escapes_go_through_charset_detection() -> None:
     assert result["text"] == "홍길동"
     assert kinds(result) == ["bytes_escape", "charset"]
     assert write(value, "김철수") == "\\xb1\\xe8\\xc3\\xb6\\xbc\\xf6"
+
+
+@pytest.mark.parametrize("decode_steps", [None, ["bytes_escape"]])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("charset", ["utf-8", "cp949"])
+def test_byte_escapes_in_multiline_response(decode_steps, newline, charset) -> None:
+    encoded = "".join(f"\\x{b:02x}" for b in "한글".encode(charset))
+    replacement = "".join(f"\\x{b:02x}" for b in "수정".encode(charset))
+    value = newline.join([
+        "HTTP/1.1 200 OK", "", f"# name={encoded}",
+        r'''# Use '\' or '\\', and "quotes".''',
+        r"path=C:\temp\new\file.txt", r"literal=\\x41 \\uad6c \n\t",
+        "\tend", "",
+    ])
+    expected = value.replace(encoded, "한글")
+
+    result = inspect(value, decode_steps=decode_steps, charset=charset)
+
+    assert result["text"] == expected
+    assert kinds(result) == ["bytes_escape", "charset"]
+    assert write(value, expected, decode_steps=decode_steps, charset=charset) == value
+    rewritten = write(value, expected.replace("한글", "수정"),
+                      decode_steps=decode_steps, charset=charset)
+    assert rewritten == value.replace(encoded, replacement)
+    assert inspect(rewritten, decode_steps=decode_steps, charset=charset)["text"] == (
+        expected.replace("한글", "수정")
+    )
+
+
+@pytest.mark.parametrize("decode_steps", [None, ["bytes_escape"]])
+def test_byte_decoder_preserves_escaped_backslashes(decode_steps) -> None:
+    value = r"\\x41 \\xZZ \\x1"
+
+    result = inspect(value, decode_steps=decode_steps)
+
+    assert result["text"] == value
+    assert kinds(result) == ([] if decode_steps is None else ["bytes_escape"])
+
+
+@pytest.mark.parametrize("decode_steps", [None, ["bytes_escape"]])
+def test_byte_decoder_preserves_encoded_ascii_style_when_editing(decode_steps) -> None:
+    value = r"\x41 \x42 \x0A"
+    assert inspect(value, decode_steps=decode_steps)["text"] == "A B \n"
+    assert write(value, "A B! \n", decode_steps=decode_steps) == r"\x41 \x42! \x0A"
+
+
+@pytest.mark.parametrize("value", [r"\x1", r"\xZZ"])
+def test_invalid_byte_escapes_are_reported(value) -> None:
+    assert inspect(value)["text"] == value
+    with pytest.raises(InspectError, match="INSPECT_STEP_FAILED:1:bytes_escape"):
+        inspect(value, decode_steps=["bytes_escape"])
 
 
 def test_html_entities() -> None:

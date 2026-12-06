@@ -585,6 +585,11 @@ _UNRESERVED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 _ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 _HTML_ENTITY = re.compile(r"&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]{1,31});")
 _JS_ESCAPE = re.compile(r"\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}")
+_UNICODE_ESCAPE = re.compile(
+    r"\\\\|\\u[dD][89aAbB][0-9A-Fa-f]{2}\\u[dD][c-fC-F][0-9A-Fa-f]{2}"
+    r"|\\u(?:[0-9A-Fa-f]{4})?"
+)
+_BYTE_ESCAPE = re.compile(r"\\\\|\\x(?:[0-9A-Fa-f]{2})?")
 _HEX = re.compile(r"^(?:0x)?[0-9A-Fa-f]{2}(?:([\s:,-]?)[0-9A-Fa-f]{2})+$")
 _B64 = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
 _B64URL = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
@@ -678,6 +683,57 @@ def _looks_like_payload(data: bytes, ctx: Context) -> bool:
     return any(r["code"] in strong for r in top.reasons) and top.plausibility >= 0.8
 
 
+def _unicode_layer(value: str) -> tuple[Layer, str]:
+    """Decode Unicode escapes in arbitrary text, preserving other characters.
+
+    Properties files and selected HTTP messages are not JSON strings: they
+    can contain literal newlines, quotes and unrelated backslashes. Only
+    Unicode escapes belong to this layer; doubled backslashes stay literal.
+    """
+    escapes: list[str] = []
+
+    def replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token == "\\\\":
+            return token
+        if len(token) == 2:
+            raise ValueError("invalid unicode escape")
+        decoded = json.loads('"' + token + '"')
+        if any(0xD800 <= ord(c) <= 0xDFFF for c in decoded):
+            raise ValueError("unpaired unicode surrogate")
+        escapes.append(token)
+        return decoded
+
+    decoded = _UNICODE_ESCAPE.sub(replace, value)
+    lower = not any(c in "ABCDEF" for escape in escapes for c in escape[2:])
+    return Layer("unicode_escape", {"lower": lower}, value), decoded
+
+
+def _bytes_layer(value: str) -> tuple[Layer, bytes]:
+    """Read byte escapes while leaving literal backslashes and layout intact."""
+    data = bytearray()
+    escapes: list[str] = []
+    end = 0
+    for match in _BYTE_ESCAPE.finditer(value):
+        data.extend(value[end:match.start()].encode("utf-8"))
+        token = match.group(0)
+        if token == "\\\\":
+            data.extend(b"\\\\")
+        elif len(token) == 2:
+            raise ValueError("invalid byte escape")
+        else:
+            data.append(int(token[2:], 16))
+            escapes.append(token)
+        end = match.end()
+    data.extend(value[end:].encode("utf-8"))
+    style = {
+        "lower": not any(c in "ABCDEF" for escape in escapes for c in escape[2:]),
+        "escaped": {int(escape[2:], 16) for escape in escapes},
+        "whitespace": {ord(c) for c in value if c in "\t\r\n"},
+    }
+    return Layer("bytes_escape", style, value), bytes(data)
+
+
 def _peel(value: str, ctx: Context) -> tuple[Layer | None, str | bytes]:
     """Remove the outermost layer of a text value, if there is one."""
     stripped = value.strip()
@@ -711,27 +767,21 @@ def _peel(value: str, ctx: Context) -> tuple[Layer | None, str | bytes]:
             return Layer("html", style, value), decoded
 
     if _JS_ESCAPE.search(value):
-        escapes = _JS_ESCAPE.findall(value)
-        if all(e.startswith("\\x") for e in escapes):
-            # \xNN escapes are bytes; what charset they are is decided next.
-            escaped_bytes = bytearray()
-            i = 0
-            while i < len(value):
-                if value.startswith("\\x", i) and _JS_ESCAPE.match(value, i):
-                    escaped_bytes.append(int(value[i + 2:i + 4], 16))
-                    i += 4
-                else:
-                    escaped_bytes.extend(value[i].encode("utf-8"))
-                    i += 1
-            lower = not any(c in "ABCDEF" for e in escapes for c in e[2:])
-            return Layer("bytes_escape", {"lower": lower}, value), bytes(escaped_bytes)
         try:
-            decoded_json = json.loads('"' + value.replace('"', '\\"') + '"')
+            layer, decoded = _unicode_layer(value)
         except ValueError:
-            decoded_json = None
-        if isinstance(decoded_json, str) and decoded_json != value:
-            lower = not any(c in "ABCDEF" for e in escapes for c in e[2:])
-            return Layer("unicode_escape", {"lower": lower}, value), decoded_json
+            pass
+        else:
+            if decoded != value:
+                return layer, decoded
+        try:
+            byte_layer, data = _bytes_layer(value)
+        except ValueError:
+            pass
+        else:
+            if data != value.encode("utf-8"):
+                # The charset of these bytes is decided by the next layer.
+                return byte_layer, data
 
     hex_match = _HEX.match(stripped)
     if hex_match and len(stripped) >= 4:
@@ -828,31 +878,10 @@ def _manual_peel(value: str | bytes, kind: str, ctx: Context) -> tuple[Layer, st
         return Layer("html", style, value), html.unescape(value)
 
     if kind == "unicode_escape":
-        if "\\x" in value:
-            raise ValueError("byte escape in unicode escape input")
-        decoded = json.loads('"' + value.replace('"', '\\"') + '"')
-        if not isinstance(decoded, str):
-            raise ValueError("invalid unicode escape")
-        escapes = re.findall(r"\\u[0-9A-Fa-f]{4}", value)
-        lower = not any(c in "ABCDEF" for escape in escapes for c in escape[2:])
-        return Layer("unicode_escape", {"lower": lower}, value), decoded
+        return _unicode_layer(value)
 
     if kind == "bytes_escape":
-        if re.search(r"\\x(?![0-9A-Fa-f]{2})", value):
-            raise ValueError("invalid byte escape")
-        escaped = bytearray()
-        i = 0
-        matches = re.findall(r"\\x[0-9A-Fa-f]{2}", value)
-        while i < len(value):
-            match = re.match(r"\\x[0-9A-Fa-f]{2}", value[i:])
-            if match:
-                escaped.append(int(match.group(0)[2:], 16))
-                i += 4
-            else:
-                escaped.extend(value[i].encode("utf-8"))
-                i += 1
-        lower = not any(c in "ABCDEF" for escape in matches for c in escape[2:])
-        return Layer("bytes_escape", {"lower": lower}, value), bytes(escaped)
+        return _bytes_layer(value)
 
     if kind == "jwt":
         parts = stripped.split(".")
@@ -1072,7 +1101,11 @@ def _rewrap(layer: Layer, inner: str | bytes) -> str | bytes:
     if layer.kind == "bytes_escape":
         data = inner if isinstance(inner, bytes) else inner.encode("utf-8")
         fmt = "\\x{:02x}" if style["lower"] else "\\x{:02X}"
-        return "".join(chr(b) if 0x20 <= b < 0x7F else fmt.format(b) for b in data)
+        return "".join(
+            chr(b) if (0x20 <= b < 0x7F or b in style["whitespace"])
+            and b not in style["escaped"] else fmt.format(b)
+            for b in data
+        )
     if layer.kind == "jwt":
         assert isinstance(inner, str)
         try:
