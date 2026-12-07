@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## [0.9.0] — WebSocket inspection, verified installers and safer boundaries
+
+See the [v0.9.0 release notes](docs/releases/v0.9.0.md) for downloads and installation notes. Changes since v0.8.0:
+
+- Inspect and search captured WebSocket messages as text, JSON, Hex or
+  Hexdump, choose a charset for binary text, identify common application
+  protocols, and use the Inspector to decode or edit selected payload bytes.
+- Install or update the stable and nightly channels from copy-paste shell and
+  PowerShell commands. Installers select the native package, verify release
+  checksums before execution and report the installed version.
+- Use the redesigned Dashboard to see live traffic, capture health, response
+  status, active Fuzzer runs and top hosts, then open the corresponding
+  workflow directly from each metric.
+- Harden the engine management boundary against Host-header and DNS-rebinding
+  paths, and prevent Proxy, Replay and upstream CONNECT traffic from reaching
+  Lanius's own REST, MCP or WebSocket listener.
+- Recheck Lockdown and scope policy across redirects, downloads, edited
+  requests and live WebSockets; close affected connections when scope changes;
+  and preserve exact ports and request bytes in MCP replay.
+- Validate project state before replacing the current database, retain local
+  trust and authentication decisions during imports, and bound decoded bodies
+  and spreadsheet previews.
+- Resume interrupted large search-index migrations with visible row progress,
+  preserve migration state across startup heartbeats, and show recovery steps
+  when Startup Doctor cannot find the engine.
+- Add a bilingual, language-aware product homepage at `lanius.app`, with an
+  interactive workspace tour and navigable full-size screenshots.
+- Update security-sensitive Python and UI dependencies, fix the TLS exception
+  callback lifetime, and allow a failed desktop close to finish without saving
+  open tab drafts.
+
 ## [0.8.0] — Browser sessions, request sharing and security fixes
 
 See the [v0.8.0 release notes](docs/releases/v0.8.0.md) for downloads and installation notes. Changes since v0.7.0:
