@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getDashboard } from '../api/client';
-import type { Dashboard } from '../api/types';
+import type { Dashboard, DashboardHost } from '../api/types';
 import { connectStream } from '../api/stream';
 import { useT } from '../i18n';
 import { OpenBrowserButton } from '../components/OpenBrowserButton';
@@ -18,14 +18,23 @@ import {
 
 /** Live traffic keeps arriving, so refreshes are coalesced into one call. */
 const REFRESH_MS = 1000;
+const TRAFFIC_SAMPLE_COUNT = 48;
 
 export function DashboardTab({
   onOpenTab,
+  onOpenHost,
+  onOpenHistory,
+  onOpenIntercept,
+  onOpenSiteMap,
   onOpenMethod,
   onOpenSettings,
   onOpenFuzzerRun,
 }: {
   onOpenTab?: (tab: string) => void;
+  onOpenHost?: (host: DashboardHost) => void;
+  onOpenHistory?: () => void;
+  onOpenIntercept?: () => void;
+  onOpenSiteMap?: () => void;
   onOpenMethod?: (method: string) => void;
   onOpenSettings?: (group: 'proxy' | 'browser' | 'project') => void;
   onOpenFuzzerRun?: (id: string) => void;
@@ -34,7 +43,12 @@ export function DashboardTab({
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [doctorOpen, setDoctorOpen] = useState(false);
+  const [trafficSamples, setTrafficSamples] = useState<number[]>(
+    () => Array.from({ length: TRAFFIC_SAMPLE_COUNT }, () => 0),
+  );
   const pending = useRef(false);
+  const latestBytes = useRef<number | null>(null);
+  const sampledBytes = useRef<number | null>(null);
 
   const [loading, setLoading] = useState(true);
   useReportBusy('dashboard', loading);
@@ -56,6 +70,27 @@ export function DashboardTab({
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!data) return;
+    latestBytes.current = data.bytes;
+    if (sampledBytes.current === null) sampledBytes.current = data.bytes;
+  }, [data]);
+
+  // The API exposes a cheap cumulative byte counter. Sampling its delta keeps
+  // the live graph meaningful without making the engine aggregate history on
+  // every stream event.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const total = latestBytes.current;
+      if (total === null) return;
+      const previous = sampledBytes.current ?? total;
+      sampledBytes.current = total;
+      const bytes = Math.max(0, total - previous);
+      setTrafficSamples((samples) => [...samples.slice(1), bytes]);
+    }, REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     window.addEventListener('focus', refresh);
@@ -83,8 +118,7 @@ export function DashboardTab({
   }, [refresh]);
 
   if (!data) return <div className="dash">
-    <header className="dash-head">
-      <div><h2>{t('dash.title')}</h2><p className="dash-sub">{t('dash.subtitle')}</p></div>
+    <header className="dash-head dash-head-compact">
       <button type="button" onClick={() => setDoctorOpen((open) => !open)} aria-expanded={doctorOpen}>{t('doctor.title')}</button>
     </header>
     {error && <div className="banner error" role="alert">
@@ -106,44 +140,127 @@ export function DashboardTab({
   const captureBlocked =
     capture && !capture.approved && (data.modes ?? []).some((m) => m.spec.startsWith('local'));
   const activeFuzzerRuns = (data.fuzzer_runs ?? []).filter((run) => run.status === 'pending' || run.status === 'running');
+  const captureReady = data.proxy.running && downModes.length === 0 && !captureBlocked;
+  const liveTraffic = trafficSamples.at(-1) ?? 0;
+  const primaryMetric = <>
+    <TrafficSparkline samples={trafficSamples} />
+    <span>{t('dash.requestsCaptured')}</span>
+    <strong>{data.flows.toLocaleString()}</strong>
+    <div className="dash-primary-meta">
+      <span className="dash-meta-traffic">
+        <strong>{formatBytes(data.bytes)}</strong> {t('dash.traffic').toLocaleLowerCase()}
+      </span>
+      <span className="dash-live-rate">
+        {t('dash.liveTraffic', { rate: formatBytes(liveTraffic) })}
+      </span>
+      {data.pending > 0 && <span className="warn">
+        {data.pending} {t('dash.pending')}
+      </span>}
+      {data.span_seconds > 0 && <span>
+        {t('dash.captureSpan', { duration: formatDuration(data.span_seconds) })}
+      </span>}
+    </div>
+  </>;
 
   return (
     <div className="dash">
-      <header className="dash-head">
-        <div>
-          <h2>{t('dash.title')}</h2>
-          <p className="dash-sub">{t('dash.subtitle')}</p>
-          <div className="dash-actions">
-            <OpenBrowserButton />
-            <button type="button" onClick={() => setDoctorOpen((open) => !open)} aria-expanded={doctorOpen}>
-              {t('doctor.title')}
-            </button>
+      <section className={`dash-hero ${data.proxy.running ? 'is-live' : 'is-offline'}`}>
+        <div className="dash-hero-glow" aria-hidden="true" />
+        <div className="dash-hero-top">
+          <div className="dash-hero-heading">
+            <span className={`dash-kicker ${data.proxy.running ? 'live' : 'offline'}`}>
+              <span className="dash-live-dot" aria-hidden="true" />
+              {data.proxy.running
+                ? data.flows > 0 ? t('dash.captureLive') : t('dash.captureReady')
+                : t('dash.captureStopped')}
+            </span>
+          </div>
+          <div className="dash-engine">
+            <span className={data.proxy.running ? 'pill ok' : 'pill bad'}>
+              {data.proxy.running
+                ? t('dash.proxyRunning', { address })
+                : t('dash.proxyStopped')}
+            </span>
+            {(data.proxy.listener_count ?? 1) > 1 && (
+              <span className="pill">
+                {t('dash.listenersActive', {
+                  active: data.proxy.active_listeners ?? 0,
+                  total: data.proxy.listener_count ?? 1,
+                })}
+              </span>
+            )}
+            {onOpenIntercept
+              ? <button
+                  type="button"
+                  className={`pill pill-button${data.intercept_enabled ? ' warn' : ''}`}
+                  onClick={onOpenIntercept}
+                >
+                  {data.intercept_enabled ? t('dash.interceptOn') : t('dash.interceptOff')}
+                </button>
+              : <span className={data.intercept_enabled ? 'pill warn' : 'pill'}>
+                  {data.intercept_enabled ? t('dash.interceptOn') : t('dash.interceptOff')}
+                </span>}
+            {data.paused > 0 && (
+              <span className="pill warn">
+                {t('dash.pausedFlows', { count: String(data.paused) })}
+              </span>
+            )}
           </div>
         </div>
-        <div className="dash-engine">
-          <span className={data.proxy.running ? 'pill ok' : 'pill bad'}>
-            {data.proxy.running
-              ? t('dash.proxyRunning', { address })
-              : t('dash.proxyStopped')}
-          </span>
-          {(data.proxy.listener_count ?? 1) > 1 && (
-            <span className="pill">
-              {t('dash.listenersActive', {
-                active: data.proxy.active_listeners ?? 0,
-                total: data.proxy.listener_count ?? 1,
-              })}
-            </span>
-          )}
-          <span className={data.intercept_enabled ? 'pill warn' : 'pill'}>
-            {data.intercept_enabled ? t('dash.interceptOn') : t('dash.interceptOff')}
-          </span>
-          {data.paused > 0 && (
-            <span className="pill warn">
-              {t('dash.pausedFlows', { count: String(data.paused) })}
-            </span>
-          )}
+
+        <div className="dash-hero-body">
+          {onOpenHistory
+            ? <button
+                type="button"
+                className="dash-primary-metric dash-primary-metric-button"
+                onClick={onOpenHistory}
+                aria-label={t('dash.openHistory')}
+              >
+                {primaryMetric}
+              </button>
+            : <div className="dash-primary-metric">{primaryMetric}</div>}
+
+          <div className="dash-hero-aside">
+            <div className="dash-actions">
+              <div className="dash-primary-action"><OpenBrowserButton /></div>
+              <button
+                type="button"
+                className={`dash-health ${captureReady ? 'ok' : 'warn'}`}
+                onClick={() => setDoctorOpen((open) => !open)}
+                aria-expanded={doctorOpen}
+                aria-label={t('doctor.title')}
+              >
+                <span className="dash-health-status" aria-hidden="true" />
+                <span>
+                  <strong>{t('doctor.title')}</strong>
+                  <small>{captureReady ? t('dash.healthReady') : t('dash.healthAttention')}</small>
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
-      </header>
+
+        {totalStatus > 0 && <div className="dash-status-overview">
+          <div className="dash-status-track" aria-label={t('dash.statusTitle')}>
+            {STATUS_ORDER.filter((key) => data.status_groups[key]).map((key) => (
+              <span
+                key={key}
+                className={`dash-status-segment s${key}`}
+                style={{ width: `${(data.status_groups[key] / totalStatus) * 100}%` }}
+                title={`${t(`dash.status${key}` as 'dash.status2xx')}: ${data.status_groups[key]}`}
+              />
+            ))}
+          </div>
+          <div className="dash-status-legend">
+            {STATUS_ORDER.filter((key) => data.status_groups[key]).map((key) => (
+              <span key={key} className={`s${key}`}>
+                <i aria-hidden="true" />
+                {key} <strong>{data.status_groups[key]}</strong>
+              </span>
+            ))}
+          </div>
+        </div>}
+      </section>
 
       {error && <div className="banner error" role="alert">
         <p>{t('doctor.dashboardStale', { message: error })}</p>
@@ -192,18 +309,15 @@ export function DashboardTab({
       )}
 
       <section className="dash-cards">
-        <Card label={t('dash.flows')} value={String(data.flows)}>
-          {data.pending > 0 && (
-            <span className="dash-note">
-              {data.pending} {t('dash.pending')}
-            </span>
-          )}
-        </Card>
-        <Card label={t('dash.hosts')} value={String(data.hosts)} />
-        <Card label={t('dash.traffic')} value={formatBytes(data.bytes)} />
+        <Card
+          label={t('dash.hosts')}
+          value={String(data.hosts)}
+          onClick={onOpenSiteMap ?? (onOpenTab ? () => onOpenTab('Target') : undefined)}
+        />
         <Card
           label={t('dash.avgDuration')}
           value={formatMillis(data.avg_duration_ms)}
+          onClick={onOpenHistory}
         >
           {failures > 0 && (
             <span className="dash-note bad">
@@ -216,6 +330,7 @@ export function DashboardTab({
             seconds: String(Math.round(data.recent_window_seconds)),
           })}
           value={String(data.recent_flows)}
+          onClick={onOpenHistory}
         >
           {data.span_seconds > 0 && (
             <span className="dash-note">
@@ -233,10 +348,20 @@ export function DashboardTab({
       </section>
 
       {data.flows === 0 ? (
-        <div className="dash-empty">
-          <p>{t('dash.empty')}</p>
-          <p className="dash-sub">{t('dash.emptyHelp', { address })}</p>
-        </div>
+        <section className="dash-empty">
+          <div className="dash-empty-copy">
+            <span className="dash-empty-mark" aria-hidden="true">01</span>
+            <div>
+              <h3>{t('dash.empty')}</h3>
+              <p>{t('dash.emptyHelp', { address })}</p>
+            </div>
+          </div>
+          <ol className="dash-onboarding">
+            <li><span>01</span><strong>{t('dash.startBrowser')}</strong></li>
+            <li><span>02</span><strong>{t('dash.startTraffic')}</strong></li>
+            <li><span>03</span><strong>{t('dash.startInspect')}</strong></li>
+          </ol>
+        </section>
       ) : (
         <section className="dash-grid">
             <Panel title={t('dash.statusTitle')}>
@@ -289,8 +414,11 @@ export function DashboardTab({
                   {data.top_hosts.map((h) => (
                     <tr
                       key={h.host}
-                      onClick={() => onOpenTab?.('Target')}
-                      className={onOpenTab ? 'clickable' : undefined}
+                      onClick={() => {
+                        if (onOpenHost) onOpenHost(h);
+                        else onOpenTab?.('Target');
+                      }}
+                      className={onOpenHost || onOpenTab ? 'clickable' : undefined}
                     >
                       <td className="dash-host">{h.host}</td>
                       <td className="dash-num">{h.flows}</td>
@@ -311,6 +439,33 @@ export function DashboardTab({
       )}
     </div>
   );
+}
+
+function TrafficSparkline({ samples }: { samples: number[] }) {
+  const width = 100;
+  const height = 32;
+  const baseline = height - 1;
+  const max = Math.max(1, ...samples);
+  const points = samples.map((value, index) => {
+    const x = samples.length <= 1 ? 0 : (index / (samples.length - 1)) * width;
+    const y = baseline - (value / max) * (height - 4);
+    return [x, y] as const;
+  });
+  const polyline = points.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ');
+  const area = points.length === 0
+    ? ''
+    : `M 0 ${baseline} L ${points.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join(' L ')} L ${width} ${baseline} Z`;
+
+  return <svg
+    className="dash-traffic-chart"
+    viewBox={`0 0 ${width} ${height}`}
+    preserveAspectRatio="none"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path className="dash-traffic-area" d={area} />
+    <polyline className="dash-traffic-line" points={polyline} />
+  </svg>;
 }
 
 function Card({

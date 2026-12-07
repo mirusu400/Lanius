@@ -505,6 +505,7 @@ function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
             <RequestEditor
               editorRef={editorRef}
               label={t('fuzzer.templateLabel')}
+              initialView="raw"
               className="fuzzer-editor mono"
               highlightClassName="fuzzer-highlight-editor"
               highlightPattern={PAYLOAD_MARKERS}

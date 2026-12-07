@@ -118,6 +118,8 @@ beforeEach(() => {
             jobs: [],
           };
         }
+        if (path.includes('/api/sitemap/paths')) return { items: [], count: 0 };
+        if (path.includes('/api/sitemap/folders')) return { items: [], has_more: false };
         if (path.includes('/api/sitemap')) return {
           sites: [
             { scheme: 'https', host: 'api.test', port: 443, flows: 1, paths: 1, last_seen: 1, in_scope: true },
@@ -233,6 +235,36 @@ describe('DashboardTab', () => {
     expect(screen.getByText(t('dash.pausedFlows', { count: '3' }))).toBeTruthy();
   });
 
+  it('opens Intercept from the intercept status', async () => {
+    payload = populated;
+    const onOpenIntercept = vi.fn();
+    render(<DashboardTab onOpenIntercept={onOpenIntercept} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: t('dash.interceptOff') }));
+    expect(onOpenIntercept).toHaveBeenCalledOnce();
+  });
+
+  it('opens the Site Map from the host count', async () => {
+    payload = populated;
+    const onOpenSiteMap = vi.fn();
+    render(<DashboardTab onOpenSiteMap={onOpenSiteMap} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: new RegExp(t('dash.hosts')) }));
+    expect(onOpenSiteMap).toHaveBeenCalledOnce();
+  });
+
+  it('opens History from the average response and recent request cards', async () => {
+    payload = populated;
+    const onOpenHistory = vi.fn();
+    render(<DashboardTab onOpenHistory={onOpenHistory} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: new RegExp(t('dash.avgDuration')) }));
+    await userEvent.click(screen.getByRole('button', {
+      name: new RegExp(t('dash.recent', { seconds: '300' })),
+    }));
+    expect(onOpenHistory).toHaveBeenCalledTimes(2);
+  });
+
   it('says so when the proxy is not running', async () => {
     payload = { ...populated, proxy: { ...populated.proxy, running: false } };
     render(<DashboardTab />);
@@ -246,6 +278,24 @@ describe('DashboardTab', () => {
 
     await userEvent.click(await screen.findByText('api.example.com'));
     expect(onOpenTab).toHaveBeenCalledWith('Target');
+  });
+
+  it('hands the selected host to Target navigation', async () => {
+    payload = populated;
+    const onOpenHost = vi.fn();
+    render(<DashboardTab onOpenHost={onOpenHost} />);
+
+    await userEvent.click(await screen.findByText('api.example.com'));
+    expect(onOpenHost).toHaveBeenCalledWith(populated.top_hosts[0]);
+  });
+
+  it('opens all captured requests from the primary metric', async () => {
+    payload = populated;
+    const onOpenHistory = vi.fn();
+    render(<DashboardTab onOpenHistory={onOpenHistory} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: t('dash.openHistory') }));
+    expect(onOpenHistory).toHaveBeenCalledOnce();
   });
 
   it('opens the selected method from its dashboard button', async () => {
@@ -329,7 +379,7 @@ describe('warnings', () => {
   it('says nothing when every mode is healthy', async () => {
     payload = populated;
     render(<DashboardTab />);
-    await screen.findByText(t('dash.title'));
+    await screen.findByText(t('dash.captureLive'));
     expect(screen.queryByText(t('dash.captureWaiting'))).toBeNull();
   });
 
@@ -384,7 +434,7 @@ describe('warnings', () => {
       },
     };
     render(<DashboardTab />);
-    await screen.findByText(t('dash.title'));
+    await screen.findByText(t('dash.captureLive'));
     expect(screen.queryByText(t('dash.captureWaiting'))).toBeNull();
   });
 
@@ -610,6 +660,47 @@ describe('title bar', () => {
     expect(screen.getByText(t('detail.selectPrompt'))).toBeTruthy();
   });
 
+  it('opens Intercept from the dashboard status', async () => {
+    payload = populated;
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: t('dash.interceptOff') }));
+    expect(screen.getByRole('button', { name: t('proxy.intercept') }).className).toBe('active');
+    expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Proxy' }).className)
+      .toContain('active');
+  });
+
+  it('returns to the Site Map from the dashboard host count', async () => {
+    payload = populated;
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Target' }));
+    await user.click(await screen.findByRole('button', { name: t('target.endpoints') }));
+    expect(screen.getByRole('button', { name: t('target.endpoints') }).className).toBe('active');
+    await user.click(screen.getByRole('button', { name: t('dash.title') }));
+    await user.click(await screen.findByRole('button', { name: new RegExp(t('dash.hosts')) }));
+
+    expect(screen.getByRole('button', { name: t('target.sitemap') }).className).toBe('active');
+    expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Target' }).className)
+      .toContain('active');
+  });
+
+  it('opens History from the dashboard response and recent-request cards', async () => {
+    payload = populated;
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: new RegExp(t('dash.avgDuration')) }));
+    expect(screen.getByRole('button', { name: t('proxy.history') }).className).toBe('active');
+    await user.click(screen.getByRole('button', { name: t('dash.title') }));
+    await user.click(await screen.findByRole('button', {
+      name: new RegExp(t('dash.recent', { seconds: '300' })),
+    }));
+    expect(screen.getByRole('button', { name: t('proxy.history') }).className).toBe('active');
+  });
+
   it('opens HTTP History filtered to a dashboard method', async () => {
     payload = populated;
     const user = userEvent.setup();
@@ -652,9 +743,44 @@ describe('title bar', () => {
     expect(screen.getByPlaceholderText(t('proxy.searchPlaceholder'))).toHaveProperty('value', '');
   });
 
+  it('opens unfiltered HTTP History from the captured request total', async () => {
+    payload = populated;
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: t('dash.openHistory') }));
+    expect(screen.getByRole('button', { name: t('proxy.history') }).className).toBe('active');
+    expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Proxy' }).className).toContain('active');
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => {
+      const parsed = new URL(String(url));
+      return parsed.pathname === '/api/flows'
+        && !parsed.searchParams.has('methods')
+        && !parsed.searchParams.has('search');
+    })).toBe(true));
+  });
+
+  it('opens and selects a dashboard host in the Target sitemap', async () => {
+    payload = {
+      ...populated,
+      top_hosts: [{
+        ...populated.top_hosts[0],
+        host: 'api.test',
+        scheme: 'https',
+        port: 443,
+      }],
+    };
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByText('api.test'));
+    const selectedSite = await screen.findByText('https://api.test');
+    await waitFor(() => expect(selectedSite.closest('.tree-row')?.className).toContain('selected'));
+    expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Target' }).className).toContain('active');
+  });
+
   it('starts on the dashboard', async () => {
     payload = populated;
     render(<App />);
-    expect(await screen.findByText(t('dash.subtitle'))).toBeTruthy();
+    expect(await screen.findByText(t('dash.captureLive'))).toBeTruthy();
   });
 });

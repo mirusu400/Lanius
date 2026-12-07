@@ -178,6 +178,15 @@ const templateBox = () => {
 };
 
 describe('FuzzerTab', () => {
+  it('opens a transferred request in Raw view', () => {
+    sendToFuzzer(flow);
+    render(<FuzzerTab />);
+
+    expect(screen.getByRole('tab', { name: t('detail.view.raw') }).getAttribute('aria-selected'))
+      .toBe('true');
+    expect(screen.getByRole('textbox', { name: t('fuzzer.templateLabel') })).toBeTruthy();
+  });
+
   it('shows completed work in a labeled progress indicator', async () => {
     render(<FuzzerTab />);
     await userEvent.click(screen.getByRole('button', { name: t('fuzzer.start') }));

@@ -268,6 +268,13 @@ export function useSitemapExpansion(trees: SiteTree[]) {
     });
   }, []);
 
+  const expand = useCallback((path: string) => {
+    setExpandAllActive(false);
+    setExpanded((current) => current.has(path)
+      ? current
+      : new Set(current).add(path));
+  }, []);
+
   const expandAll = useCallback(() => {
     setExpandAllActive(true);
     setExpanded(allFoldablePaths(trees));
@@ -278,7 +285,7 @@ export function useSitemapExpansion(trees: SiteTree[]) {
     setExpanded(new Set());
   }, []);
 
-  return { expanded, toggle, expandAll, collapseAll, anyOpen: expanded.size > 0 };
+  return { expanded, toggle, expand, expandAll, collapseAll, anyOpen: expanded.size > 0 };
 }
 
 export function SitemapTree({

@@ -14,9 +14,9 @@ import {
 } from "./tabOrder";
 
 import { DashboardTab } from "./tabs/DashboardTab";
-import { ProxyTab } from "./tabs/ProxyTab";
+import { ProxyTab, type ProxyNavigationRequest } from "./tabs/ProxyTab";
 import { ReplayTabView } from "./tabs/ReplayTab";
-import { TargetTab } from "./tabs/TargetTab";
+import { TargetTab, type TargetSiteRequest } from "./tabs/TargetTab";
 import { IssuesTab } from "./tabs/IssuesTab";
 import { FuzzerTab } from "./tabs/FuzzerTab";
 import { DecoderTab } from "./tabs/DecoderTab";
@@ -63,6 +63,7 @@ import {
   settingsImportSuccess,
   type SettingsImportCandidate,
 } from "./settingsImport";
+import "@fontsource-variable/pretendard/dynamic-subset.css";
 import "./App.css";
 import "./themePresets.css";
 
@@ -172,7 +173,9 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
     window.addEventListener(OPEN_DOCS_PAGE, openDocs);
     return () => window.removeEventListener(OPEN_DOCS_PAGE, openDocs);
   }, [setTab]);
-  const [historyMethodRequest, setHistoryMethodRequest] = useState<{ method: string } | null>(null);
+  const [historyMethodRequest, setHistoryMethodRequest] = useState<ProxyNavigationRequest | null>(null);
+  const [targetSiteRequest, setTargetSiteRequest] = useState<TargetSiteRequest | null>(null);
+  const targetSiteRequestId = useRef(0);
   const [historyRevision, setHistoryRevision] = useState(0);
   const onProjectImported = useCallback(() => {
     // Hidden Activity tabs have no stream subscription during the import.
@@ -590,6 +593,29 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
           <Activity mode={tab === "Dashboard" ? "visible" : "hidden"}>
             <DashboardTab
               onOpenTab={(next) => setTab(next as Tab)}
+              onOpenHost={(host) => {
+                targetSiteRequestId.current += 1;
+                setTargetSiteRequest({
+                  requestId: targetSiteRequestId.current,
+                  host: host.host,
+                  scheme: host.scheme,
+                  port: host.port,
+                });
+                setTab('Target');
+              }}
+              onOpenHistory={() => {
+                setHistoryMethodRequest({ view: 'history' });
+                setTab('Proxy');
+              }}
+              onOpenIntercept={() => {
+                setHistoryMethodRequest({ view: 'intercept' });
+                setTab('Proxy');
+              }}
+              onOpenSiteMap={() => {
+                targetSiteRequestId.current += 1;
+                setTargetSiteRequest({ requestId: targetSiteRequestId.current });
+                setTab('Target');
+              }}
               onOpenFuzzerRun={(id) => {
                 setTab('Fuzzer');
                 void getRun(id).then(openFuzzerRun).catch(() => undefined);
@@ -599,12 +625,12 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
                 setTab('Settings');
               }}
               onOpenMethod={(method) => {
-                setHistoryMethodRequest({ method });
+                setHistoryMethodRequest({ view: 'history', method });
                 setTab('Proxy');
               }}
             />
           </Activity>
-          {visited.has('Target') && <Activity mode={tab === 'Target' ? 'visible' : 'hidden'}><TargetTab /></Activity>}
+          {visited.has('Target') && <Activity mode={tab === 'Target' ? 'visible' : 'hidden'}><TargetTab siteRequest={targetSiteRequest} /></Activity>}
           {visited.has('Issues') && <Activity mode={tab === 'Issues' ? 'visible' : 'hidden'}><IssuesTab /></Activity>}
           {visited.has('Replay') && <Activity mode={tab === 'Replay' ? 'visible' : 'hidden'}><ReplayTabView /></Activity>}
           {visited.has('Fuzzer') && <Activity mode={tab === 'Fuzzer' ? 'visible' : 'hidden'}><FuzzerTab /></Activity>}

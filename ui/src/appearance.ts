@@ -46,7 +46,7 @@ export const MONO_SIZE_PRESETS = [9, 10, 11, 12, 13, 14, 16, 18, 20, 22] as cons
 
 /** What each font falls back to, and what an empty choice means. */
 export const DEFAULT_MONO_STACK = "'SF Mono', 'JetBrains Mono', Menlo, monospace";
-export const DEFAULT_UI_STACK = "-apple-system, 'Segoe UI', sans-serif";
+export const DEFAULT_UI_STACK = "'Pretendard Variable', Pretendard, -apple-system, 'Segoe UI', sans-serif";
 
 /** Offered when the installed fonts cannot be listed, as in a browser
  *  without the Local Font Access API. */

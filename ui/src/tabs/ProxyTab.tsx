@@ -68,6 +68,7 @@ const DEFAULT_RULES: InterceptRules = {
 };
 
 type View = 'intercept' | 'history' | 'websockets';
+export type ProxyNavigationRequest = { view?: View; method?: string };
 
 function hasHistoryFilters(filters: FlowFilters): boolean {
   return countActive(filters) > 0 || Boolean(filters.search || filters.method)
@@ -83,7 +84,7 @@ function loadHistoryLayout(): HistoryLayout {
     : 'side-by-side';
 }
 
-export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: { method: string } | null }) {
+export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyNavigationRequest | null }) {
   const t = useT();
   const { showToast } = useToast();
   const addRequestScopeRule = useAddRequestScopeRule();
@@ -279,7 +280,13 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: { meth
   useEffect(() => {
     if (!methodFilterRequest || methodFilterRequest === appliedMethodRequest.current) return;
     appliedMethodRequest.current = methodFilterRequest;
-    const nextFilters = { methods: [methodFilterRequest.method] };
+    if (methodFilterRequest.view === 'intercept') {
+      setView('intercept');
+      return;
+    }
+    const nextFilters: FlowFilters = methodFilterRequest.method
+      ? { methods: [methodFilterRequest.method] }
+      : {};
     invalidateHistoryRequest();
     pendingSearchNotification.current = null;
     nextReloadShowsProgress.current = true;

@@ -60,6 +60,13 @@ import { useToast } from '../components/Toast';
 
 type View = 'sitemap' | 'endpoints' | 'scope';
 
+export interface TargetSiteRequest {
+  requestId: number;
+  host?: string;
+  scheme?: string | null;
+  port?: number | null;
+}
+
 function flowIdsUnder(node: TreeNode): string[] {
   return [
     ...node.flows.map((flow) => flow.id),
@@ -67,10 +74,12 @@ function flowIdsUnder(node: TreeNode): string[] {
   ];
 }
 
-export function TargetTab() {
+export function TargetTab({ siteRequest }: { siteRequest?: TargetSiteRequest | null }) {
   const t = useT();
   const { showToast } = useToast();
   const addRequestScopeRule = useAddRequestScopeRule();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const handledSiteRequest = useRef<number | null>(null);
   const [view, setView] = useState<View>('sitemap');
   const [sitemapView, setSitemapView] = useState<'tree' | 'graph'>('tree');
   const [graphHosts, setGraphHosts] = useState<string[] | null>(null);
@@ -115,6 +124,7 @@ export function TargetTab() {
   const menu = useContextMenu<{ clicked: SitemapRowTarget; selected: SitemapRowTarget[] }>();
   const codegen = useCodegenMenu(setError);
   const expansion = useSitemapExpansion(trees);
+  const expandSitemap = expansion.expand;
   const visibleRows = useMemo(
     () => sitemapRows(trees, expansion.expanded),
     [trees, expansion.expanded],
@@ -486,6 +496,50 @@ export function TargetTab() {
   }, [sites, sitePaths, siteFolders]);
 
   useEffect(() => {
+    if (!siteRequest || handledSiteRequest.current === siteRequest.requestId) return;
+    setView('sitemap');
+    setSitemapView('tree');
+
+    if (!siteRequest.host) {
+      handledSiteRequest.current = siteRequest.requestId;
+      setGraphHosts(null);
+      setSelectedFlow(null);
+      setSelectedKeys(new Set());
+      setAnchorKey(null);
+      return;
+    }
+
+    const exact = trees.find(({ site }) =>
+      site.host === siteRequest.host
+      && (siteRequest.scheme == null || site.scheme === siteRequest.scheme)
+      && (siteRequest.port == null || site.port === siteRequest.port));
+    const tree = exact ?? trees.find(({ site }) => site.host === siteRequest.host);
+    if (!tree) {
+      // Dashboard includes every captured host. A preserved in-scope-only
+      // filter must not make the requested host look as if it disappeared.
+      if (inScopeOnly) setInScopeOnly(false);
+      return;
+    }
+
+    const label = siteLabel(tree.site);
+    const target = sitemapRows([tree]).find((row) =>
+      row.kind === 'node' && row.node.path === label);
+    if (!target || target.kind !== 'node') return;
+
+    handledSiteRequest.current = siteRequest.requestId;
+    setGraphHosts([label]);
+    setSelectedFlow(null);
+    setSelectedKeys(new Set([sitemapRowKey(target)]));
+    setAnchorKey(sitemapRowKey(target));
+    expandSitemap(label);
+    openNode(target.node);
+    window.setTimeout(() => {
+      rootRef.current?.querySelector<HTMLElement>('.sitemap-tree .tree-row.selected')
+        ?.scrollIntoView?.({ block: 'nearest' });
+    }, 0);
+  }, [siteRequest, trees, inScopeOnly, expandSitemap, openNode]);
+
+  useEffect(() => {
     if (view !== 'endpoints') return;
     void refreshEndpoints();
   }, [view, refreshEndpoints]);
@@ -511,7 +565,7 @@ export function TargetTab() {
   }, [selectedFlow]);
 
   return (
-    <div className="target-tab">
+    <div className="target-tab" ref={rootRef}>
       <div className="subtabs">
         <button
           className={view === 'sitemap' ? 'active' : ''}
