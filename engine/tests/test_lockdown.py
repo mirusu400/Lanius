@@ -75,6 +75,19 @@ def test_off_by_default(client) -> None:
     }
 
 
+def test_project_change_notifies_live_clients(client) -> None:
+    queue = client.app.state.engine.broker.subscribe()
+    try:
+        result = client.put("/api/lockdown/project", json={"enabled": True}).json()
+        events = []
+        while not queue.empty():
+            events.append(queue.get_nowait())
+        event = next(item for item in events if item["type"] == "lockdown.changed")
+        assert event == {"type": "lockdown.changed", "data": result}
+    finally:
+        client.app.state.engine.broker.unsubscribe(queue)
+
+
 def test_scope_egress_is_project_owned_and_only_effective_with_lockdown(client) -> None:
     status = client.put(
         "/api/lockdown/scope-egress", json={"enabled": True}

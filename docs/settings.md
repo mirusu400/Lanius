@@ -5,6 +5,10 @@ capture, appearance, language, keyboard shortcuts, updates and Lockdown Mode.
 Appearance, shortcuts and other machine-level choices are not part of a
 [project export](projects.md).
 
+Anonymous usage analytics is also a machine-level choice and is off by
+default. Its exact event schema, deletion behavior and Lockdown handling are
+documented in [usage-analytics.md](usage-analytics.md).
+
 ## Finding a setting
 
 Use the search box at the top of Settings to search across every tab, including

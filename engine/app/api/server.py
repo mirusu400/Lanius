@@ -712,6 +712,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await _apply_lockdown_to_plugins(result["effective"])
             if was_scope_egress != result["scope_egress_effective"]:
                 await engine.restart_for_scope_egress()
+            broker.publish("lockdown.changed", result)
             return result
 
     @app.get("/api/egress-ip")
@@ -757,6 +758,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             result = lockdown.set_scope_egress(body.enabled)
             if was_effective != result["scope_egress_effective"]:
                 await engine.restart_for_scope_egress()
+            broker.publish("lockdown.changed", result)
             return result
 
     @app.get("/api/status")

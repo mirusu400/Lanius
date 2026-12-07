@@ -330,6 +330,10 @@ jobs:
       - name: Build the desktop bundle
         working-directory: shell
         shell: bash
+        env:
+          LANIUS_POSTHOG_TOKEN: ${{ secrets.LANIUS_POSTHOG_TOKEN }}
+          LANIUS_RELEASE_CHANNEL: nightly
+          LANIUS_RELEASE_VERSION: ${{ needs.meta.outputs.version }}
         # macOS dmg bundling drives Finder over AppleScript and occasionally
         # loses a race with disk arbitration, so retry before failing the run.
         run: |

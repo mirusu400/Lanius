@@ -10,6 +10,7 @@ import { installExternalLinks } from './externalLinks'
 import { installErrorReporting } from './errorReporting'
 import { installTitleTooltips } from './titleTooltips'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { installAnalytics } from './analytics'
 
 // Before the first paint: otherwise the window flashes the default theme
 // and then snaps to the chosen one on launch.
@@ -23,6 +24,10 @@ installTitleTooltips()
 
 // Errors are recorded locally so they can be attached to a bug report.
 installErrorReporting()
+
+// Anonymous metering stays local until a project is open and the shell has
+// confirmed both the user's opt-in and the active Lockdown policy.
+installAnalytics()
 
 // The shell may have saved a non-default API/MCP port. Resolve it before
 // any tab starts polling or opens a WebSocket.

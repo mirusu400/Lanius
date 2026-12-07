@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { buildFlowQuery, getStatus, listFlowPage, openDirectory, patchFlowAnnotation, setApiToken } from './client';
+import {
+  buildFlowQuery,
+  getAnalyticsStatus,
+  getStatus,
+  listFlowPage,
+  openDirectory,
+  patchFlowAnnotation,
+  recordAnalyticsUsage,
+  setApiToken,
+} from './client';
 import { EngineUnavailableError, getEngineConnection } from '../engineConnection';
 
 afterEach(() => {
@@ -21,6 +30,27 @@ describe('desktop file manager', () => {
 
     expect(invoke).toHaveBeenCalledWith('open_directory', {
       path: '/home/u/.lanius/plugins',
+    });
+  });
+});
+
+describe('desktop analytics bridge', () => {
+  it('reads status and sends duration counters without event content', async () => {
+    const invoke = vi.fn(async (command: string) => command === 'get_analytics_status'
+      ? { available: true, enabled: true, suspended: false, region: 'EU' }
+      : undefined);
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      configurable: true,
+      value: { invoke },
+    });
+
+    expect(await getAnalyticsStatus()).toMatchObject({ enabled: true, region: 'EU' });
+    await recordAnalyticsUsage(60, 30, 15);
+
+    expect(invoke).toHaveBeenLastCalledWith('record_analytics_usage', {
+      appOpenSeconds: 60,
+      uiActiveSeconds: 30,
+      proxyActiveSeconds: 15,
     });
   });
 });

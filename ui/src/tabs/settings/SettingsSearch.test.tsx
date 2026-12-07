@@ -14,6 +14,7 @@ it('finds bilingual labels, option names and all words regardless of the current
   expect(searchSettings('SOCKS5')[0].id).toBe('upstream');
   expect(searchSettings('글꼴')[0].id).toBe('appearance');
   expect(searchSettings('Interface language')[0].id).toBe('language');
+  expect(searchSettings('익명 사용 통계')[0]).toMatchObject({ id: 'analytics', group: 'security' });
   expect(searchSettings('definitely-no-setting')).toEqual([]);
   expect(searchSettings('   ')).toEqual([]);
 });

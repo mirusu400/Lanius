@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { flushAutosaves } from '../tabs/autosave';
 import { CLOSE_REQUESTED, desktopCloseCommand } from '../shutdown';
 import { Spinner } from './Spinner';
+import { flushAnalytics } from '../analytics';
 
 const SAVE_TIMEOUT_MS = 15_000;
 
@@ -27,7 +28,7 @@ export function DesktopClose() {
       // Give the progress circle a paint before even a very quick save.
       await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
       await Promise.race([
-        flushAutosaves(),
+        Promise.all([flushAutosaves(), flushAnalytics()]),
         new Promise<never>((_resolve, reject) => {
           timeout = window.setTimeout(
             () => reject(new Error(t('shutdown.saveTimeout'))), SAVE_TIMEOUT_MS,

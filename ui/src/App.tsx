@@ -1,6 +1,6 @@
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type DragEvent } from "react";
 import { captureWindowToClipboard, getInterceptState, getLockdown, getRun, getScannerState, isDesktop, putWorkspace } from "./api/client";
-import { LOCKDOWN_BLOCKED, LOCKDOWN_CHANGED } from "./lockdownEvents";
+import { LOCKDOWN_BLOCKED, LOCKDOWN_CHANGED, notifyLockdownChanged } from "./lockdownEvents";
 import { connectStream } from "./api/stream";
 import { ProjectPicker } from "./ProjectPicker";
 import { closeProject, currentProject, type Project } from "./projects";
@@ -50,11 +50,19 @@ import { DesktopClose } from "./components/DesktopClose";
 import { CurrentProjectButton } from "./components/CurrentProjectButton";
 import { EngineConnectionBanner } from "./components/EngineConnectionBanner";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { AnalyticsConsentPrompt } from './components/AnalyticsConsentPrompt';
 import { SettingsFileDropOverlay } from "./components/SettingsFileDrop";
 import { useSettingsFileDrop } from "./components/useSettingsFileDrop";
 import { useEngineConnection } from "./engineConnection";
 import { useShortcut, useShortcuts } from "./useShortcut";
 import { autoCheck, useUpdates } from "./updates";
+import {
+  analyticsProjectClosed,
+  analyticsProjectReady,
+  flushAnalytics,
+  recordFeatureUsed,
+  recordProxyActivity,
+} from './analytics';
 import {
   applySettingsImport,
   inspectSettingsFile,
@@ -123,13 +131,14 @@ export default function App() {
   const leaveProject = async () => {
     // Persist the editor tabs before stopping the engine. The regular
     // autosave is debounced and may still have a pending write.
-    await flushAutosaves();
+    await Promise.all([flushAutosaves(), flushAnalytics()]);
     await Promise.all([
       putWorkspace('replay', getTabs()),
       putWorkspace('decoder', getDecoderTabs()),
       putWorkspace('fuzzer', getFuzzerWorkspace()),
     ]);
     await closeProject();
+    analyticsProjectClosed();
     setProject(null);
     resetTabs();
     resetDecoderTabs();
@@ -141,7 +150,7 @@ export default function App() {
     : desktop && !project
       ? <ProjectPicker onOpen={setProject} />
       : <PluginWorkspaceProvider key={project?.id ?? 'web'}><WorkspaceApp project={project} onLeave={leaveProject} /></PluginWorkspaceProvider>;
-  return <>{content}{desktop && <DesktopClose />}</>;
+  return <>{content}{desktop && <AnalyticsConsentPrompt />}{desktop && <DesktopClose />}</>;
 }
 
 function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: () => Promise<void> }) {
@@ -167,7 +176,12 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
     selectPlugin(null);
     if (next === 'Replay' || next === 'Fuzzer') clearTransferIndicator(next);
     setBuiltinTab(next);
+    void recordFeatureUsed(next.toLowerCase());
   }, [clearTransferIndicator, selectPlugin]);
+  useEffect(() => {
+    analyticsProjectReady();
+    return analyticsProjectClosed;
+  }, [project?.id]);
   useEffect(() => {
     const openDocs = () => setTab('Docs');
     window.addEventListener(OPEN_DOCS_PAGE, openDocs);
@@ -274,6 +288,11 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
     // Events missed while disconnected are recovered from the engine.
     onState: (state) => { if (state === 'open') refreshHeld(); },
     onEvent: (event) => {
+      if (event.type === 'flow.request') recordProxyActivity();
+      if (event.type === 'lockdown.changed') {
+        notifyLockdownChanged();
+        return;
+      }
       if (event.type === 'intercept.paused') {
         setHeldIds((previous) => previous.has(event.data.id) ? previous : new Set(previous).add(event.data.id));
         return;

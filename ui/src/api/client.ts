@@ -1776,6 +1776,66 @@ export async function restartProjectEngine(): Promise<void> {
   await internals.invoke('restart_project_engine');
 }
 
+export interface AnalyticsStatus {
+  available: boolean;
+  enabled: boolean;
+  prompted: boolean;
+  suspended: boolean;
+  region: 'EU';
+}
+
+const analyticsFallback = (): AnalyticsStatus => ({
+  available: false,
+  enabled: false,
+  prompted: false,
+  suspended: false,
+  region: 'EU',
+});
+
+export async function getAnalyticsStatus(): Promise<AnalyticsStatus> {
+  const internals = shell();
+  if (!internals) return analyticsFallback();
+  return (await internals.invoke('get_analytics_status')) as AnalyticsStatus;
+}
+
+export async function setAnalyticsEnabled(enabled: boolean): Promise<AnalyticsStatus> {
+  const internals = shell();
+  if (!internals) throw new Error('Desktop shell is unavailable');
+  return (await internals.invoke('set_analytics_enabled', { enabled })) as AnalyticsStatus;
+}
+
+export async function startAnalytics(): Promise<AnalyticsStatus> {
+  const internals = shell();
+  if (!internals) return analyticsFallback();
+  return (await internals.invoke('start_analytics')) as AnalyticsStatus;
+}
+
+export async function recordAnalyticsUsage(
+  appOpenSeconds: number,
+  uiActiveSeconds: number,
+  proxyActiveSeconds: number,
+): Promise<void> {
+  const internals = shell();
+  if (!internals) return;
+  await internals.invoke('record_analytics_usage', {
+    appOpenSeconds,
+    uiActiveSeconds,
+    proxyActiveSeconds,
+  });
+}
+
+export async function recordAnalyticsFeature(feature: string): Promise<void> {
+  const internals = shell();
+  if (!internals) return;
+  await internals.invoke('record_analytics_feature', { feature });
+}
+
+export async function flushAnalyticsEvents(): Promise<void> {
+  const internals = shell();
+  if (!internals) return;
+  await internals.invoke('flush_analytics');
+}
+
 /** What the desktop shell's updater found, when the build has one.
  *
  * The engine answers "is there a newer build" by comparing commits; this

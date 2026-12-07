@@ -322,6 +322,16 @@ export type EngineEvent =
   | { type: 'plugins.changed'; data: PluginInfo[] }
   | { type: 'mcp.tools_changed'; data: Record<string, never> }
   | { type: 'scope.changed'; data: ScopeState }
+  | {
+      type: 'lockdown.changed';
+      data: {
+        global_enabled: boolean;
+        project_enabled: boolean;
+        effective: boolean;
+        scope_egress_enabled: boolean;
+        scope_egress_effective: boolean;
+      };
+    }
   | { type: 'fuzzer.started' | 'fuzzer.finished'; data: RunSummary }
   | {
       type: 'fuzzer.result';

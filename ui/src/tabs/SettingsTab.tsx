@@ -20,6 +20,7 @@ import { EngineSection } from "./settings/EngineSection";
 import { EgressIpSection } from "./settings/EgressIpSection";
 import { LanguageSection } from "./settings/LanguageSection";
 import { LockdownSection } from "./settings/LockdownSection";
+import { AnalyticsSection } from './settings/AnalyticsSection';
 import { ListenerSection } from "./settings/ListenerSection";
 import { McpSection } from "./settings/McpSection";
 import { MatchReplaceSection } from "./settings/MatchReplaceSection";
@@ -152,6 +153,7 @@ export function SettingsTab({ project, onSwitchProject, switchingProject = false
     language: <LanguageSection />,
     mcp: <McpSection />,
     lockdown: <LockdownSection />,
+    analytics: <AnalyticsSection />,
     project: <ProjectSection project={project} onSwitchProject={onSwitchProject}
       switchingProject={switchingProject} switchError={switchError}
       onProjectImported={() => {

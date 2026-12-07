@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 use tauri_plugin_updater::UpdaterExt;
 
+mod analytics;
 mod ca_export;
 mod cookie_export;
 mod diagnostics;
@@ -374,6 +375,10 @@ struct DesktopSettings {
     api_port: u16,
     #[serde(default)]
     lockdown_global: bool,
+    #[serde(default)]
+    analytics_enabled: bool,
+    #[serde(default)]
+    analytics_prompted: bool,
 }
 
 impl Default for DesktopSettings {
@@ -381,6 +386,8 @@ impl Default for DesktopSettings {
         Self {
             api_port: DEFAULT_API_PORT,
             lockdown_global: false,
+            analytics_enabled: false,
+            analytics_prompted: false,
         }
     }
 }
@@ -858,6 +865,9 @@ async fn set_global_lockdown(
 #[tauri::command]
 async fn restart_project_engine(app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        // This command is used after enabling project Lockdown. Do not leave
+        // an earlier usage period queued to escape after Lockdown is disabled.
+        analytics::discard_pending(&app.state::<analytics::AnalyticsState>());
         let engine = app.state::<EngineProcess>();
         let session = app.state::<ProjectSession>();
         let active = session.0.lock().expect("project lock");
@@ -891,6 +901,11 @@ fn change_global_lockdown(enabled: bool, app: &tauri::AppHandle) -> Result<Globa
     let active = session.0.lock().expect("project lock");
     settings.lockdown_global = enabled;
     save_desktop_settings(&settings)?;
+    if enabled {
+        // Persist the refusal first so an in-flight monitored request is
+        // cancelled before we touch its local queue.
+        analytics::discard_pending(&app.state::<analytics::AnalyticsState>());
+    }
     if let Some(project) = active.as_ref() {
         stop_engine(&engine);
         let dir = project
@@ -1580,6 +1595,7 @@ pub fn run() {
         .manage(EngineProcess::default())
         .manage(Arc::new(StartupProgress::default()))
         .manage(ProjectSession::default())
+        .manage(analytics::AnalyticsState::default())
         .manage(ShutdownState::default())
         .manage(Arc::new(UpdateProgress::default()))
         .manage(UpdatePluginStatus::default())
@@ -1588,6 +1604,12 @@ pub fn run() {
             engine_running,
             get_global_lockdown,
             set_global_lockdown,
+            analytics::get_analytics_status,
+            analytics::set_analytics_enabled,
+            analytics::start_analytics,
+            analytics::record_analytics_usage,
+            analytics::record_analytics_feature,
+            analytics::flush_analytics,
             restart_project_engine,
             set_api_port,
             set_window_theme,

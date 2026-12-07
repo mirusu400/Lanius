@@ -160,6 +160,7 @@ export default defineConfig({
             { text: 'Projects', link: '/projects' },
             { text: 'AI Agents', link: '/ai-agents' },
             { text: 'Settings', link: '/settings' },
+            { text: 'Usage Analytics', link: '/usage-analytics' },
             { text: 'Cookie Import', link: '/cookie-import' },
           ],
         },
