@@ -8,7 +8,7 @@ pip-audit>=2.9
 # the advisory it is meant to catch.
 msgpack>=1.2.1
 # CacheControl's file-cache extra accepts vulnerable older releases.
-filelock>=4.2.1
+filelock>=4.3.0
 # Keep the build/test toolchain itself clear of known archive extraction bugs.
 setuptools>=84.1.0
 # Not used by the engine. The Python that codegen produces imports it,

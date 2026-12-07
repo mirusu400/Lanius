@@ -237,7 +237,7 @@ def test_package_api_serves_sandboxed_ui_and_uninstalls(tmp_path) -> None:
         confdir=tmp_path / "mitm",
         plugins_dir=tmp_path / "plugins",
     )
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         installed = client.post(
             "/api/plugins/install?enable=true",
             content=archive_bytes(),
@@ -277,11 +277,11 @@ def test_sandbox_assets_have_explicit_package_sources_for_webkit(tmp_path, api_p
         "ui/app.js": SCRIPT,
         "ui/style.css": b"body { background: rgb(16, 21, 28); }",
     }
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         installed = client.post("/api/plugins/install?enable=true", content=archive_bytes(files=files))
         assert installed.status_code == 200, installed.text
         for asset, media_types in [("index.html", {"text/html"}), ("style.css", {"text/css"}), ("app.js", {"text/javascript", "application/javascript"})]:
-            response = client.get(f"/api/plugin-ui/acme.demo/{asset}", headers={"Host": "untrusted.example"})
+            response = client.get(f"/api/plugin-ui/acme.demo/{asset}", headers={"Host": f"localhost:{api_port}"})
             assert response.status_code == 200
             assert response.headers["content-type"].split(";", 1)[0] in media_types
             csp = response.headers["content-security-policy"]
@@ -328,7 +328,7 @@ def test_install_refuses_cross_site_requests(tmp_path) -> None:
         confdir=tmp_path / "mitm",
         plugins_dir=tmp_path / "plugins",
     )
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         refused = client.post(
             "/api/plugins/install?enable=true",
             content=archive_bytes(),
@@ -358,7 +358,7 @@ def test_replacing_a_loaded_package_reloads_it(tmp_path) -> None:
         plugins_dir=tmp_path / "plugins",
     )
     updated = BACKEND.replace(b"'hello': payload", b"'updated': payload")
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         headers = {"Content-Type": "application/octet-stream"}
         first = client.post(
             "/api/plugins/install?enable=true", content=archive_bytes(), headers=headers
@@ -398,7 +398,7 @@ def test_tab_placement_metadata_and_download_permission(tmp_path):
             package.writestr(name, content)
     settings = Settings(proxy_port=free_port(), api_port=free_port(), data_dir=tmp_path,
                         db_path=tmp_path / 'api.sqlite', confdir=tmp_path / 'mitm', plugins_dir=tmp_path / 'plugins')
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         installed = client.post('/api/plugins/install?enable=true', content=archive.getvalue())
         assert installed.status_code == 200, installed.text
         assert installed.json()['plugin']['ui']['views'][0]['placement'] == 'tab'

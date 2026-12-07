@@ -42,6 +42,9 @@ def http_flow(host: str, path: str = "/"):
 @pytest.mark.parametrize("host,path", [
     ("private.test.", "/public"),
     ("127.1", "/public"),
+    ("::1%1", "/public"),
+    ("::1%", "/public"),
+    ("0:0:0:0:0:0:0:1%25lo0", "/public"),
     ("allowed.test", "/public/%2e%2e/private/item"),
     ("allowed.test", "/public/%252e%252e/private/item"),
     ("allowed.test", "/public/..%5cprivate/item"),
@@ -51,6 +54,7 @@ def test_scope_exclusions_cover_equivalent_request_targets(tmp_path, host, path)
     try:
         scope.add_rule(kind="exclude", host="private.test")
         scope.add_rule(kind="exclude", host="127.0.0.1")
+        scope.add_rule(kind="exclude", host="::1")
         scope.add_rule(kind="exclude", host="allowed.test", path="/private/*")
         assert not guard.allows_http(http_flow(host, path))
         assert guard.allows_http(http_flow("allowed.test", "/public/item"))
@@ -436,6 +440,44 @@ async def test_mcp_exclusion_closes_an_existing_websocket(tmp_path):
             finally:
                 writer.close()
                 await writer.wait_closed()
+        finally:
+            await engine.stop()
+            store.close()
+
+
+async def test_zoned_ipv6_exclusion_blocks_proxy_and_replay_before_connect(tmp_path):
+    accepted = []
+
+    async def target(reader, writer):
+        accepted.append(True)
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    try:
+        server = await asyncio.start_server(target, "::1", 0)
+    except OSError:
+        pytest.skip("IPv6 loopback unavailable")
+    port = server.sockets[0].getsockname()[1]
+    store, scope, policy, broker, _, _ = guarded(tmp_path)
+    scope.add_rule(kind="exclude", host="::1")
+    settings = Settings(proxy_port=free_port(), api_port=free_port(), data_dir=tmp_path,
+                        db_path=tmp_path / "guard.sqlite", confdir=tmp_path / "mitm")
+    engine = ProxyEngine(settings, store, broker, policy)
+    async with server:
+        await engine.start()
+        try:
+            url = f"http://[::1%1]:{port}/"
+            reader, writer = await asyncio.open_connection("127.0.0.1", settings.proxy_port)
+            writer.write(f"GET {url} HTTP/1.1\r\nHost: [::1%1]:{port}\r\nConnection: close\r\n\r\n".encode())
+            await writer.drain()
+            assert await asyncio.wait_for(reader.read(), 3) == b""
+            writer.close()
+            await writer.wait_closed()
+            replayed = await engine.replay.send(build_flow(url=url))
+            assert replayed.error
+            assert accepted == []
         finally:
             await engine.stop()
             store.close()

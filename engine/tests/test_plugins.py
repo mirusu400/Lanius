@@ -355,7 +355,7 @@ def client(tmp_path):
         confdir=tmp_path / "mitm",
         plugins_dir=plugin_dir,
     )
-    with TestClient(create_app(settings)) as c:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as c:
         yield c
 
 
@@ -670,7 +670,7 @@ def test_capture_stays_last_so_plugin_edits_are_recorded(tmp_path) -> None:
         confdir=tmp_path / "mitm",
         plugins_dir=plugin_dir,
     )
-    with TestClient(create_app(settings)) as c:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as c:
         c.post("/api/plugins/commenter/enable")
         engine = c.app.state.engine
         chain = engine.master.addons.chain

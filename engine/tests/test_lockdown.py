@@ -57,7 +57,7 @@ def make_app(tmp_path):
 def client(tmp_path, monkeypatch):
     monkeypatch.delenv("LANIUS_LOCKDOWN", raising=False)
     monkeypatch.delenv("LANIUS_LOCKDOWN_GLOBAL", raising=False)
-    with TestClient(make_app(tmp_path)) as c:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1") as c:
         yield c
 
 
@@ -94,7 +94,7 @@ def test_scope_egress_is_project_owned_and_only_effective_with_lockdown(client) 
 
 def test_global_env_forces_it_on(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("LANIUS_LOCKDOWN_GLOBAL", "1")
-    with TestClient(make_app(tmp_path)) as c:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1") as c:
         status = c.get("/api/lockdown").json()
         assert status["global_enabled"] and status["effective"]
         # The project switch cannot loosen the global one.
@@ -129,7 +129,7 @@ def test_enabling_lockdown_cancels_an_update_check_in_flight(tmp_path) -> None:
 
     async def run() -> tuple[httpx.Response, httpx.Response]:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as c:
             with mock.patch.object(updates, "_fetch_releases", slow):
                 pending = asyncio.create_task(
                     c.get("/api/updates", params={"refresh": "true"})
@@ -235,10 +235,10 @@ def test_lockdown_keeps_builtin_codecs_and_codegen_available(client) -> None:
 def test_enabled_plugins_do_not_load_on_a_locked_start(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("LANIUS_LOCKDOWN", raising=False)
     monkeypatch.delenv("LANIUS_LOCKDOWN_GLOBAL", raising=False)
-    with TestClient(make_app(tmp_path)) as c:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1") as c:
         c.post("/api/plugins/stamp/enable")
         lock(c)
-    with TestClient(make_app(tmp_path)) as c:
+    with TestClient(make_app(tmp_path), base_url="http://127.0.0.1") as c:
         plugin = next(p for p in c.get("/api/plugins").json()["items"] if p["name"] == "stamp")
         assert plugin["enabled"] is True and plugin["loaded"] is False
 
@@ -301,7 +301,7 @@ def test_catalogue_fetch_is_guarded_at_the_source(tmp_path, monkeypatch) -> None
     monkeypatch.delenv("LANIUS_LOCKDOWN_GLOBAL", raising=False)
     app = make_app(tmp_path)
     catalogue = app.state.engine.plugin_catalogue
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1") as c:
         lock(c)
         with pytest.raises(LockdownBlocked):
             catalogue.fetch("https://example.invalid/catalogue.json", 1024)

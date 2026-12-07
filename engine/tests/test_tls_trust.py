@@ -185,7 +185,7 @@ def test_api_persists_and_applies_trust_and_rejects_bad_updates(tmp_path):
     eng.store.close()
     app = create_app(eng.settings)
     ca = pem(certificate()[0])
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         system_trust = (
             "macos" if sys.platform == "darwin"
             else "windows" if sys.platform == "win32"
@@ -212,7 +212,7 @@ def test_api_persists_and_applies_trust_and_rejects_bad_updates(tmp_path):
         payload["settings"][TRUSTED_CA_SETTING] = pem(certificate()[0])
         assert client.post("/api/project/import", json=payload).status_code == 200
         assert app.state.store.get_setting(TRUSTED_CA_SETTING) == ca
-    with TestClient(create_app(eng.settings)) as client:
+    with TestClient(create_app(eng.settings), base_url="http://127.0.0.1") as client:
         assert len(client.get("/api/tls/trust").json()["certificates"]) == 1
         assert client.app.state.engine.master.options.ssl_verify_upstream_trusted_ca
         assert client.put("/api/tls/trust", json={"ca_pem": ""}).status_code == 200

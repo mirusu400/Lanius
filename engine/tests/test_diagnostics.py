@@ -130,7 +130,7 @@ def test_unhandled_api_errors_are_recorded(client) -> None:  # noqa: F811
 
     engine = client.app.state.engine
     with mock.patch.object(engine, "listener_state", side_effect=RuntimeError("kaboom")):
-        failing = TestClient(client.app, raise_server_exceptions=False)
+        failing = TestClient(client.app, base_url="http://127.0.0.1", raise_server_exceptions=False)
         failing.headers.update(client.headers)
         assert failing.get("/api/status").status_code == 500
     report = client.get("/api/diagnostics").json()["items"][0]

@@ -195,7 +195,7 @@ def client(tmp_path):
         db_path=tmp_path / "pin-api.sqlite",
         confdir=tmp_path / "mitm",
     )
-    with TestClient(create_app(settings)) as api:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as api:
         yield api
 
 

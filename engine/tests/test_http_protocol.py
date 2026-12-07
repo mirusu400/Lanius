@@ -178,7 +178,7 @@ async def test_mcp_override_and_project_setting(tmp_path):
 def test_rest_modes_and_project_roundtrip(tmp_path):
     eng = engine(tmp_path, free_port())
     eng.store.close()
-    with TestClient(create_app(eng.settings)) as client:
+    with TestClient(create_app(eng.settings), base_url="http://127.0.0.1") as client:
         assert client.get('/api/http-protocol').json() == {'mode': 'auto'}
         assert client.put('/api/http-protocol', json={'mode': 'h2'}).status_code == 422
         assert client.post('/api/replay/send', json={'url': 'https://example.invalid', 'http_mode': 'bad'}).status_code == 422

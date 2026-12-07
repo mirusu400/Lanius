@@ -69,6 +69,13 @@ configuration include the token; Codex reads it from the `LANIUS_MCP_TOKEN`
 environment variable. **Regenerate** replaces the token and the old one stops
 working at once.
 
+Connect MCP clients directly to the API port. The Lanius proxy blocks traffic
+to its own management listener, including from clients on a LAN listener.
+When using an upstream proxy, a CONNECT tunnel to another system on the
+same port number must use a non-local IP address. The upstream proxy resolves
+hostnames itself, so Lanius cannot verify the destination of a named tunnel
+on that port.
+
 The token is a project setting kept on this machine. Project exports leave it
 out, and importing a project keeps the current one.
 

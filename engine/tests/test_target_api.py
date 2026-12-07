@@ -29,7 +29,7 @@ def client(tmp_path):
         db_path=tmp_path / "t.sqlite",
         confdir=tmp_path / "mitm",
     )
-    with TestClient(create_app(settings)) as c:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as c:
         yield c
 
 
@@ -131,7 +131,7 @@ def test_scope_rules_survive_a_restart(tmp_path) -> None:
         db_path=tmp_path / "persist.sqlite",
         confdir=tmp_path / "mitm",
     )
-    with TestClient(create_app(settings)) as first:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as first:
         first.post("/api/scope/rules", json={"host": "keeps.com"})
 
     settings2 = Settings(
@@ -141,7 +141,7 @@ def test_scope_rules_survive_a_restart(tmp_path) -> None:
         db_path=tmp_path / "persist.sqlite",
         confdir=tmp_path / "mitm",
     )
-    with TestClient(create_app(settings2)) as second:
+    with TestClient(create_app(settings2), base_url="http://127.0.0.1") as second:
         rules = second.get("/api/scope").json()["rules"]
         assert [r["host"] for r in rules] == [
             "*.googleapis.com",

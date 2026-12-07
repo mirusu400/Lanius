@@ -115,7 +115,7 @@ async def test_request_marker_package_modifies_flows_logs_and_reports_stats(tmp_
 
 
 def test_sample_api_installs_disabled_and_serves_its_ui_when_enabled(tmp_path) -> None:
-    with TestClient(create_app(settings_for(tmp_path))) as client:
+    with TestClient(create_app(settings_for(tmp_path)), base_url="http://127.0.0.1") as client:
         samples = client.get("/api/plugin-samples").json()["items"]
         sample = next(item for item in samples if item["id"] == "lanius.request-marker")
         assert sample["installed"] is False
@@ -137,7 +137,7 @@ def test_sample_api_installs_disabled_and_serves_its_ui_when_enabled(tmp_path) -
 
 
 def test_sample_install_is_local_but_execution_remains_blocked_by_lockdown(tmp_path) -> None:
-    with TestClient(create_app(settings_for(tmp_path))) as client:
+    with TestClient(create_app(settings_for(tmp_path)), base_url="http://127.0.0.1") as client:
         locked = client.put(
             "/api/lockdown/project", json={"enabled": True}
         ).json()

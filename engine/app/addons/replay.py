@@ -137,6 +137,8 @@ class ReplayAddon:
     def __init__(self, store: FlowStore) -> None:
         self.store = store
         self.options: Options | None = None
+        # Unlike live clients these handlers are absent from proxyserver.connections.
+        self.handlers: dict[str, ReplayHandler] = {}
         self._active: set[asyncio.Task[Any]] = set()
         self._policy_cancelled: dict[asyncio.Task[Any], str] = {}
 
@@ -179,6 +181,7 @@ class ReplayAddon:
             self._active.add(task)
         started = time.time()
         token = REPLAY_MODE.set(mode)
+        self.handlers[handler.client.id] = handler
         try:
             await asyncio.wait_for(handler.replay(), timeout=timeout)
         except TimeoutError as exc:
@@ -200,6 +203,7 @@ class ReplayAddon:
                 active.cancel("Lockdown scope guard changed")
             if handlers:
                 await asyncio.gather(*handlers, return_exceptions=True)
+            self.handlers.pop(handler.client.id, None)
             REPLAY_MODE.reset(token)
             if task is not None:
                 self._active.discard(task)

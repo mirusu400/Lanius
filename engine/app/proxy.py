@@ -20,12 +20,14 @@ from uuid import uuid4
 
 from mitmproxy import options
 from mitmproxy.proxy.mode_specs import ProxyMode
+from mitmproxy.proxy.server import ConnectionHandler
 from mitmproxy.tools.dump import DumpMaster
 from mitmproxy_rs.local import LocalRedirector
 import psutil
 
 from .addons.capture import CaptureAddon
 from .addons.intercept import InterceptAddon
+from .addons.management import ManagementGuardAddon
 from .addons.match_replace import MatchReplaceAddon
 from .addons.replay import ReplayAddon
 from .addons.websocket_proxy import WebSocketProxyAddon
@@ -312,6 +314,7 @@ class ProxyEngine:
         self.broker = broker
         self.lockdown = lockdown or LockdownPolicy.from_env(store)
         self.master: DumpMaster | None = None
+        self.management_guard = ManagementGuardAddon(settings, self._connection_handler)
         self.scope = ScopeManager(store)
         self.scope_egress = ScopeEgressGuardAddon(self.scope, self.lockdown, broker)
         self.scope_egress_early = ScopeEgressEarlyAddon(self.scope_egress)
@@ -380,9 +383,17 @@ class ProxyEngine:
         self._upstream_bridge: UpstreamBridge | None = None
         self._apply_saved_upstream()
 
+    def _connection_handler(self, client_id: str) -> ConnectionHandler | None:
+        handler = self.replay.handlers.get(client_id)
+        if handler is not None:
+            return handler
+        if self.master is None:
+            return None
+        return self.master.addons.get("proxyserver").connections.get(client_id)
+
     def _intercept_forwarded(self, flow: Any) -> bool:
         """Re-check edited requests before Intercept releases them."""
-        allowed = self.scope_egress.allows_http(flow)
+        allowed = self.scope_egress.allows_http(flow) and self.management_guard.allows_http(flow)
         if allowed:
             self.capture.request_updated(flow)
         return allowed
@@ -691,6 +702,7 @@ class ProxyEngine:
         master.addons.add(self.match_replace)
         master.addons.add(self.intercept)
         master.addons.add(self.scope_egress)
+        master.addons.add(self.management_guard)
         master.addons.add(self.websockets)
         master.addons.add(self.scanner)
         master.addons.add(self.capture)

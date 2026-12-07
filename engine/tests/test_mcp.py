@@ -315,7 +315,7 @@ def live(tmp_path):
         confdir=tmp_path / "mitm",
         plugins_dir=tmp_path / "plugins",
     )
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         engine = client.app.state.engine
         yield client, build_server(client.app.state.store, engine), engine
 
@@ -487,9 +487,6 @@ def test_mcp_http_endpoint_initializes(live) -> None:
     lifespan, otherwise every request fails with 'Task group is not
     initialized'."""
     client, _server, _engine = live
-    # TestClient's default host is "testserver"; MCP's DNS-rebinding guard
-    # only accepts localhost, so talk to it as 127.0.0.1.
-    client.base_url = client.base_url.copy_with(host="127.0.0.1")
     res = client.post(
         "/mcp/mcp",
         headers={

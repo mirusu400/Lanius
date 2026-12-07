@@ -377,7 +377,7 @@ def test_catalogue_api_refreshes_and_installs(tmp_path) -> None:
         "https://catalogue.test/demo-2.0.0.lanius-plugin": archives["2.0.0"],
     }
 
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         client.app.state.engine.plugin_catalogue.fetch = (
             lambda url, _limit: responses[url]
         )

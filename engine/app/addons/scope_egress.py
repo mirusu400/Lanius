@@ -26,11 +26,16 @@ def _scope_hosts(request: http.Request) -> set[str]:
     for host in tuple(hosts):
         literal = host.rstrip(".")
         if ":" in literal:
+            # Some resolvers also accept an empty zone. Check the address
+            # independently, retaining the zoned form for scoped exclusions.
+            address, separator, zone = literal.partition("%")
             try:
-                ipv6 = ipaddress.IPv6Address(literal)
+                ipv6 = ipaddress.IPv6Address(address)
             except ValueError:
                 continue
             hosts.add(str(ipv6))
+            if separator:
+                hosts.add(f"{ipv6}%{zone}")
             if ipv6.ipv4_mapped is not None:
                 hosts.add(str(ipv6.ipv4_mapped))
         elif literal[:1].isdigit():

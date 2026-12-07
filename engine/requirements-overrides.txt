@@ -4,4 +4,6 @@
 # frozen desktop builds still ship the patched versions.
 Brotli>=1.2.1
 # Fixes CVE-2026-115927, CVE-2026-116577 and CVE-2026-116578.
-tornado>=6.6
+tornado>=6.6.1
+# mitmproxy accepts older Urwid releases with an argument-injection issue.
+urwid>=4.0.7,<=4.0.13

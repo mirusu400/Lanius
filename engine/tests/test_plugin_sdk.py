@@ -413,7 +413,7 @@ def test_sdk_contributions_are_available_through_the_api(tmp_path) -> None:
         plugins_dir=plugin_dir,
     )
 
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         assert client.post("/api/plugins/sdk/enable").status_code == 200
         catalogue = client.get("/api/plugin-contributions").json()
         assert catalogue["actions"][0]["id"] == "sdk.inspect"
@@ -477,7 +477,7 @@ def test_plugin_log_api_pages_and_clears_logs_without_resetting_health(tmp_path)
         plugins_dir=plugin_dir,
     )
 
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         assert client.post("/api/plugins/sdk/enable").status_code == 200
         assert client.post(
             "/api/plugin-actions/sdk.inspect/invoke",

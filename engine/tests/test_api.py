@@ -43,7 +43,7 @@ def client(tmp_path):
         mock.patch("app.proxy.LOCAL_CAPTURE_SETTLE_SECONDS", 0),
     ):
         app = create_app(settings)
-        with TestClient(app) as c:
+        with TestClient(app, base_url="http://127.0.0.1") as c:
             yield c
 
 
@@ -468,8 +468,26 @@ def test_clear_flows(client) -> None:
     assert client.get("/api/status").json()["flows"] == 0
 
 
+def test_management_host_is_checked_without_a_token(client) -> None:
+    seed(client, "private")
+    port = client.app.state.settings.api_port
+    path = "/api/project/export"
+    foreign = f"rebound.example:{port}"
+    for host in (foreign, f"localhost:{port}.evil.test", f"localhost@{foreign}"):
+        refused = client.get(path, headers={"Host": host, "Origin": f"http://{host}"})
+        assert refused.status_code == 400
+        assert "private" not in refused.text
+    assert client.get(path, headers=[("Host", "localhost"), ("Host", foreign)]).status_code == 400
+    with pytest.raises(WebSocketDisconnect) as refused_ws:
+        with client.websocket_connect("ws://127.0.0.1/ws", headers={"Host": foreign}):
+            pass
+    assert refused_ws.value.code == 1008
+    for host in (f"localhost:{port}", f"127.0.0.1:{port}", f"[::1]:{port}"):
+        assert client.get(path, headers={"Host": host}).status_code == 200
+
+
 def test_websocket_receives_hello_and_events(client) -> None:
-    with client.websocket_connect("/ws") as ws:
+    with client.websocket_connect("ws://127.0.0.1/ws") as ws:
         assert ws.receive_json()["type"] == "hello"
         client.app.state.broker.publish("flow.request", {"id": "x"})
         event = ws.receive_json()
@@ -480,7 +498,7 @@ def test_websocket_receives_hello_and_events(client) -> None:
 def test_websocket_refuses_a_foreign_browser_origin(client) -> None:
     with pytest.raises(WebSocketDisconnect) as refused:
         with client.websocket_connect(
-            "/ws", headers={"Origin": "https://evil.test"}
+            "ws://127.0.0.1/ws", headers={"Origin": "https://evil.test"}
         ):
             pass
     assert refused.value.code == 1008
@@ -496,7 +514,7 @@ def test_desktop_api_and_websocket_require_the_session_token(tmp_path) -> None:
         db_path=tmp_path / "test.sqlite",
         confdir=tmp_path / "mitm",
     )
-    with TestClient(create_app(settings)) as protected:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as protected:
         refused = protected.get("/api/status")
         assert refused.status_code == 401
         assert refused.headers["www-authenticate"] == "Bearer"
@@ -515,13 +533,13 @@ def test_desktop_api_and_websocket_require_the_session_token(tmp_path) -> None:
 
         with pytest.raises(WebSocketDisconnect) as missing_token:
             with protected.websocket_connect(
-                "/ws", headers={"Origin": "tauri://localhost"}
+                "ws://127.0.0.1/ws", headers={"Origin": "tauri://localhost"}
             ):
                 pass
         assert missing_token.value.code == 1008
 
         with protected.websocket_connect(
-            "/ws",
+            "ws://127.0.0.1/ws",
             headers={"Origin": "tauri://localhost"},
             subprotocols=["lanius", f"lanius-auth-{token}"],
         ) as ws:
@@ -1653,7 +1671,7 @@ def test_the_api_survives_a_proxy_port_that_is_already_taken(tmp_path) -> None:
             db_path=tmp_path / "test.sqlite",
             confdir=tmp_path / "mitm",
         )
-        with TestClient(create_app(settings)) as client:
+        with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
             status = client.get("/api/status").json()
             assert status["proxy"]["running"] is False
             assert str(taken) in status["proxy"]["error"]

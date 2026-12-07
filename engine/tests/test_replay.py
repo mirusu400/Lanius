@@ -82,7 +82,7 @@ def client(tmp_path):
         db_path=tmp_path / "r.sqlite",
         confdir=tmp_path / "mitm",
     )
-    with TestClient(create_app(settings)) as c:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as c:
         yield c
 
 

@@ -301,7 +301,7 @@ def test_scanner_issue_api(tmp_path: Path) -> None:
         confdir=tmp_path / "mitm",
         plugins_dir=tmp_path / "plugins",
     )
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         engine = client.app.state.engine
         engine.plugins.registry.context("checks").scanner.register_passive(
             "api",

@@ -76,7 +76,7 @@ def client(tmp_path):
         db_path=tmp_path / "i.sqlite",
         confdir=tmp_path / "mitm",
     )
-    with TestClient(create_app(settings)) as c:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as c:
         yield c
 
 
@@ -371,14 +371,14 @@ def test_run_history_survives_engine_restart(tmp_path, target) -> None:
         db_path=tmp_path / "runs.sqlite", confdir=tmp_path / "mitm",
     )
     template = f"GET /login?pw={OPEN}base{CLOSE} HTTP/1.1\nHost: t\n\n"
-    with TestClient(create_app(settings)) as first:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as first:
         started = first.post("/api/fuzzer/runs", json={
             "url": target, "template": template,
             "payload_sets": [["wrong", "letmein"]],
         }).json()
         done = wait_for(first, started["id"])
         assert done["completed"] == 2
-    with TestClient(create_app(settings)) as reopened:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as reopened:
         restored = reopened.get(f"/api/fuzzer/runs/{started['id']}").json()
         assert restored["status"] == "completed"
         assert restored["template"] == template

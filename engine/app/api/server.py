@@ -68,6 +68,7 @@ from .. import diagnostics, updates
 from ..addons.scope import ScopeError, rule_from_url
 from .. import browser, ca_trust, cookie_import
 from ..config import Settings
+from ..management import valid_management_host
 from ..content_encoding import (
     AUTO_DECOMPRESS_SETTING,
     auto_decompress_enabled,
@@ -676,6 +677,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def require_management_host(request: Request, call_next: Any) -> Any:
+        if not valid_management_host(request, settings):
+            return JSONResponse({"detail": "Host refused"}, status_code=400)
+        return await call_next(request)
 
     app.state.settings = settings
     app.state.store = store
@@ -3509,6 +3516,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.websocket("/ws")
     async def ws_stream(websocket: WebSocket) -> None:
+        if not valid_management_host(websocket, settings):
+            await websocket.close(code=1008, reason="Host refused")
+            return
         origin = websocket.headers.get("origin")
         if origin is not None and not allowed_origin.fullmatch(origin):
             await websocket.close(code=1008, reason="origin refused")

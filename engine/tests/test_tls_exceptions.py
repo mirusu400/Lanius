@@ -70,7 +70,7 @@ def test_tls_failures_get_a_page_that_names_lanius() -> None:
 def test_api_validates_persists_and_never_imports_exceptions(tmp_path) -> None:
     eng = engine(tmp_path, free_port())
     eng.store.close()
-    with TestClient(create_app(eng.settings)) as client:
+    with TestClient(create_app(eng.settings), base_url="http://127.0.0.1") as client:
         assert client.get("/api/tls/exceptions").json() == {"hosts": []}
         assert client.get("/api/tls/insecure").json() == {"enabled": False}
         for bad in ({}, {"enabled": 1}, {"enabled": "true"}):
