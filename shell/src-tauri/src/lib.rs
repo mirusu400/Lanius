@@ -1274,12 +1274,23 @@ fn notify_close_requested(window: &tauri::WebviewWindow) -> Result<(), String> {
 }
 
 fn request_app_close(app: &tauri::AppHandle) {
-    let notify = app
-        .state::<ShutdownState>()
-        .0
-        .lock()
-        .expect("shutdown lock")
-        .request();
+    let state = app.state::<ShutdownState>();
+    let (notify, force) = {
+        let mut shutdown = state.0.lock().expect("shutdown lock");
+        if shutdown.force_due(Instant::now()) {
+            shutdown.approved = true;
+            (false, true)
+        } else {
+            (shutdown.request(), false)
+        }
+    };
+    if force {
+        // The UI never finished the first request: it is hung, or the save
+        // keeps failing. ExitRequested stops the engine on the way out.
+        log::warn!("closing without the final workspace save");
+        app.exit(0);
+        return;
+    }
     if notify {
         if let Some(window) = app.get_webview_window("main") {
             if let Err(err) = notify_close_requested(&window) {

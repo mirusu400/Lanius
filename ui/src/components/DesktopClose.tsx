@@ -44,6 +44,21 @@ export function DesktopClose() {
     }
   }, [t]);
 
+  // The way out when the save cannot succeed, e.g. the engine has died and
+  // every request fails. Unsaved tab drafts are lost; the engine still stops.
+  const discard = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setError(null);
+    setPhase('stopping');
+    try {
+      await desktopCloseCommand('finish_close');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      busy.current = false;
+    }
+  }, []);
+
   const cancel = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
@@ -104,6 +119,7 @@ export function DesktopClose() {
       {error && (
         <footer className="dialog-foot">
           <button type="button" onClick={() => void cancel()}>{t('common.cancel')}</button>
+          <button type="button" className="danger" onClick={() => void discard()}>{t('shutdown.discard')}</button>
           <button type="button" onClick={() => void close()}>{t('shutdown.retry')}</button>
         </footer>
       )}

@@ -34,10 +34,18 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     Ok(menu)
 }
 
+use std::time::{Duration, Instant};
+
+/// How long the UI may hold a close request before another Close/Quit
+/// overrides it. Longer than the UI's own save timeout, so a working UI
+/// always gets to report its failure first.
+pub const FORCE_AFTER: Duration = Duration::from_secs(20);
+
 #[derive(Default)]
 pub struct Shutdown {
     ui_ready: bool,
     requested: bool,
+    requested_at: Option<Instant>,
     finishing: bool,
     pub approved: bool,
 }
@@ -49,7 +57,19 @@ impl Shutdown {
             return false;
         }
         self.requested = true;
+        self.requested_at = Some(Instant::now());
         self.ui_ready
+    }
+
+    /// A repeated close request after the UI has held the first one for
+    /// FORCE_AFTER. A hung webview or a save that keeps failing must not
+    /// leave the window impossible to close.
+    pub fn force_due(&self, now: Instant) -> bool {
+        self.requested
+            && !self.finishing
+            && self
+                .requested_at
+                .is_some_and(|at| now.saturating_duration_since(at) >= FORCE_AFTER)
     }
 
     pub fn ready(&mut self) -> bool {
@@ -62,6 +82,7 @@ impl Shutdown {
             return Err("the engine is already shutting down".to_string());
         }
         self.requested = false;
+        self.requested_at = None;
         Ok(())
     }
 
@@ -113,5 +134,22 @@ mod tests {
         assert!(!shutdown.approved);
         shutdown.finish_failed();
         shutdown.begin_finish().unwrap();
+    }
+
+    #[test]
+    fn a_stuck_close_request_can_be_forced_later() {
+        let mut shutdown = Shutdown::default();
+        let later = Instant::now() + FORCE_AFTER;
+        assert!(!shutdown.force_due(later));
+        shutdown.request();
+        assert!(!shutdown.force_due(Instant::now()));
+        assert!(shutdown.force_due(later + Duration::from_millis(1)));
+        // Returning to the project resets the clock.
+        shutdown.cancel().unwrap();
+        assert!(!shutdown.force_due(later));
+        // Cleanup that is already running is left to finish.
+        shutdown.request();
+        shutdown.begin_finish().unwrap();
+        assert!(!shutdown.force_due(Instant::now() + FORCE_AFTER * 2));
     }
 }

@@ -108,6 +108,20 @@ it('lets the user return to the project after a save failure', async () => {
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it('can close without saving when the engine is unreachable', async () => {
+  await open();
+  vi.mocked(fetch).mockRejectedValue(new TypeError('Load failed'));
+  edit({ draft: 'engine is gone' });
+  await requestClose();
+  expect(screen.getByRole('alert').textContent).toBe('Load failed');
+  expect(invoke).not.toHaveBeenCalledWith('finish_close');
+
+  fireEvent.click(screen.getByRole('button', { name: t('shutdown.discard') }));
+  await act(async () => {});
+  expect(invoke).toHaveBeenCalledWith('finish_close');
+  expect(screen.getByText(t('shutdown.stopping'))).toBeTruthy();
+});
+
 it('does not close later if a timed-out save eventually finishes', async () => {
   await open();
   delaySave = true;
