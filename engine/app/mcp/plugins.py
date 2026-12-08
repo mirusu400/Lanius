@@ -19,7 +19,14 @@ from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp.server.subscriptions import InMemorySubscriptionBus, ToolsListChanged
-from mcp.types import CallToolResult, ImageContent, TextContent, Tool as ProtocolTool, ToolAnnotations
+from mcp.types import (
+    CallToolResult,
+    ContentBlock,
+    ImageContent,
+    TextContent,
+    Tool as ProtocolTool,
+    ToolAnnotations,
+)
 
 from lanius_sdk import Image, PluginApiError
 
@@ -42,7 +49,7 @@ def split_images(result: Any) -> tuple[list[Image], Any]:
 def image_tool_result(result: Any) -> CallToolResult:
     """Build MCP content in the plugin's order: images, then JSON as text."""
 
-    content: list[TextContent | ImageContent] = []
+    content: list[ContentBlock] = []
     for item in result if isinstance(result, (list, tuple)) else (result,):
         if not isinstance(item, Image):
             text = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False, indent=2)
