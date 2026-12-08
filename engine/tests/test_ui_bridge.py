@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -133,8 +134,8 @@ async def test_screenshot_sample_returns_and_saves_the_capture(tmp_path) -> None
         assert image.type == "image" and image.mime_type == "image/png"
         assert base64.b64decode(image.data) == PNG
         saved = json.loads(details.text)
-        assert saved["path"].startswith(str(tmp_path / "out"))
-        assert (tmp_path / "out").joinpath(saved["path"].rsplit("/", 1)[1]).read_bytes() == PNG
+        assert Path(saved["path"]).parent == tmp_path / "out"
+        assert Path(saved["path"]).read_bytes() == PNG
 
         assert json.loads(second.content[1].text)["path"] == str(tmp_path / "shot.png")
         assert json.loads(again.content[1].text)["path"] == str(tmp_path / "shot-2.png")
