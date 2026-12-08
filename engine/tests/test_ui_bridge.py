@@ -13,7 +13,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from app.addons.plugins import PluginManager
-from app.db.store import FlowStore
+from app.db.store import FlowRecord, FlowStore
 from app.events import EventBroker
 from app.mcp import build_server
 from app.plugin_packages import PluginPackageManager
@@ -102,10 +102,40 @@ async def test_ui_calls_need_their_manifest_permission() -> None:
 
 
 @pytest.mark.asyncio
+async def test_navigate_can_open_a_flow_in_history(tmp_path) -> None:
+    store = FlowStore(tmp_path / "flows.sqlite")
+    store.upsert(FlowRecord(id="known"))
+    registry = ContributionRegistry(store)
+    bridge = UiBridge(EventBroker())
+    registry.ui_request = bridge.request
+    context = registry.context("acme.flows", permissions=["ui.navigate"])
+
+    with pytest.raises(PluginApiError, match="history tab"):
+        await context.ui.navigate("replay", flow_id="known")
+    with pytest.raises(PluginApiError, match="non-empty"):
+        await context.ui.navigate("history", flow_id="")
+    with pytest.raises(PluginApiError, match="not found"):
+        await context.ui.navigate("history", flow_id="missing")
+    async with fake_window(bridge) as seen:
+        await context.ui.navigate("history", flow_id="known")
+        await context.ui.navigate("history")
+    assert seen[0]["tab"] == "history" and seen[0]["flow"] == "known"
+    assert "flow" not in seen[1]
+
+    without_project = ContributionRegistry(None)
+    without_project.ui_request = bridge.request
+    with pytest.raises(PluginApiError, match="unavailable"):
+        await without_project.context("acme.flows", permissions=["ui.navigate"]).ui.navigate(
+            "history", flow_id="known",
+        )
+
+
+@pytest.mark.asyncio
 async def test_screenshot_sample_returns_and_saves_the_capture(tmp_path) -> None:
     packages = PluginPackageManager(tmp_path / "plugins")
     packages.install(bundled_sample_archive("lanius.screenshot"))
     store = FlowStore(tmp_path / "shots.sqlite")
+    store.upsert(FlowRecord(id="shown"))
     broker = EventBroker()
     manager = PluginManager(tmp_path / "plugins", store=store, packages=packages)
     bridge = UiBridge(broker)
@@ -118,6 +148,9 @@ async def test_screenshot_sample_returns_and_saves_the_capture(tmp_path) -> None
         assert tools["lanius.screenshot.capture"].output_schema is None
         async with fake_window(bridge) as seen:
             opened = await server.call_tool("lanius.screenshot.navigate", {"tab": "replay"})
+            shown = await server.call_tool(
+                "lanius.screenshot.navigate", {"tab": "history", "flow_id": "shown"},
+            )
             first = await server.call_tool("lanius.screenshot.capture", {"path": str(tmp_path / "out")})
             second = await server.call_tool(
                 "lanius.screenshot.capture", {"path": str(tmp_path / "shot.png")},
@@ -128,7 +161,9 @@ async def test_screenshot_sample_returns_and_saves_the_capture(tmp_path) -> None
             with pytest.raises(ToolError, match="absolute"):
                 await server.call_tool("lanius.screenshot.capture", {"path": "relative.png"})
         assert json.loads(opened.content[0].text) == {"tab": "replay"}
-        assert [item["action"] for item in seen] == ["navigate"] + ["capture"] * 3
+        assert json.loads(shown.content[0].text) == {"tab": "history", "flow_id": "shown"}
+        assert [item["action"] for item in seen] == ["navigate"] * 2 + ["capture"] * 3
+        assert seen[1]["flow"] == "shown"
 
         image, details = first.content
         assert image.type == "image" and image.mime_type == "image/png"

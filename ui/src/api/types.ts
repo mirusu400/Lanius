@@ -329,7 +329,7 @@ export type EngineEvent =
   | {
       type: 'ui.request';
       data:
-        | { id: string; plugin: string; action: 'navigate'; tab: UiTab }
+        | { id: string; plugin: string; action: 'navigate'; tab: UiTab; flow?: string }
         | { id: string; plugin: string; action: 'capture' };
     }
   | { type: 'scope.changed'; data: ScopeState }

@@ -4,6 +4,7 @@ import {
   clearFlows,
   deleteFlows,
   getReplayRequest,
+  getFlow,
   getInterceptState,
   getStatus,
   listFlowPage,
@@ -68,7 +69,12 @@ const DEFAULT_RULES: InterceptRules = {
 };
 
 type View = 'intercept' | 'history' | 'websockets';
-export type ProxyNavigationRequest = { view?: View; method?: string };
+export type ProxyNavigationRequest = {
+  view?: View;
+  method?: string;
+  /** Select this flow; `shown` settles once its request and response are on screen. */
+  flow?: { id: string; shown: (error?: string) => void };
+};
 
 function hasHistoryFilters(filters: FlowFilters): boolean {
   return countActive(filters) > 0 || Boolean(filters.search || filters.method)
@@ -113,6 +119,10 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
   const [filters, setFilters] = useState<FlowFilters>({});
   const [interceptFilters, setInterceptFilters] = useState<FlowFilters>({});
   const appliedMethodRequest = useRef<typeof methodFilterRequest>(null);
+  // A flow opened by navigation may sit outside the loaded page; the detail
+  // pane still shows it.
+  const [pinnedFlow, setPinnedFlow] = useState<FlowSummary | null>(null);
+  const revealing = useRef<ProxyNavigationRequest['flow'] | null>(null);
   const [connection, setConnection] = useState<ConnectionState>('connecting');
   const codegen = useCodegenMenu();
   const [filterOpen, setFilterOpen] = useState(false);
@@ -300,7 +310,27 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
     setFilters(nextFilters);
     setFilterOpen(false);
     setView('history');
+    const reveal = methodFilterRequest.flow;
+    if (!reveal) return;
+    revealing.current?.shown('another flow was opened');
+    revealing.current = reveal;
+    setFlowSelection(EMPTY_SELECTION);
+    setSelectedFlow(reveal.id);
+    void getFlow(reveal.id).then((flow) => {
+      if (revealing.current === reveal) setPinnedFlow(flow);
+    }).catch((err: unknown) => {
+      if (revealing.current !== reveal) return;
+      revealing.current = null;
+      reveal.shown((err as Error).message);
+    });
   }, [invalidateHistoryRequest, methodFilterRequest]);
+
+  const settleReveal = useCallback((flowId: string) => {
+    const reveal = revealing.current;
+    if (!reveal || reveal.id !== flowId) return;
+    revealing.current = null;
+    reveal.shown();
+  }, []);
 
   useEffect(() => setHistoryPageInput(String(historyPage + 1)), [historyPage]);
 
@@ -637,8 +667,9 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
   );
 
   const selectedFlow = useMemo(
-    () => flows.find((f) => f.id === selected) ?? null,
-    [flows, selected],
+    () => flows.find((f) => f.id === selected)
+      ?? (pinnedFlow && pinnedFlow.id === selected ? pinnedFlow : null),
+    [flows, pinnedFlow, selected],
   );
   const flowOrder = useMemo(() => flows.map((flow) => flow.id), [flows]);
   const selectedSet = useMemo(
@@ -843,7 +874,7 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
                 />
               </Busy>
             }
-            second={<FlowDetailView flow={selectedFlow} searchQuery={filters.search || ''} inspector />}
+            second={<FlowDetailView flow={selectedFlow} searchQuery={filters.search || ''} inspector onLoaded={settleReveal} />}
           />
           <ConfirmDialog
             open={confirmClear}

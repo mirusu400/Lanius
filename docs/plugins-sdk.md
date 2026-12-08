@@ -150,10 +150,15 @@ use it:
 | Method | Permission | Effect |
 | --- | --- | --- |
 | `await context.ui.navigate(tab)` | `ui.navigate` | Switch to `history`, `intercept`, `replay`, `fuzzer`, `target`, `dashboard`, `decoder`, `diff`, `issues` or `logger` |
+| `await context.ui.navigate("history", flow_id=id)` | `ui.navigate` | Open HTTP history with that flow selected and its request and response shown |
 | `await context.ui.capture()` | `ui.capture` | Return an `Image` (PNG) of the window as currently shown |
 
 Settings and Plugins cannot be opened, because they show tokens and plugin
-controls. The engine asks the open project window over its local event
+controls. With `flow_id`, history filters are cleared and the call returns
+once the flow's request and response are on screen, so a capture right after
+shows them; an unknown flow raises `PluginApiError`. A flow outside the loaded
+history page still opens in the detail pane. The engine asks the open project
+window over its local event
 stream; with no window open, or after 15 seconds without an answer, the call
 raises `PluginApiError`. Each capture shows a notice naming the plugin.
 Captures include whatever is on screen, including unmasked headers. Window

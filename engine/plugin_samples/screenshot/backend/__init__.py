@@ -50,9 +50,9 @@ def activate(context: PluginContext) -> None:
         )
     )
 
-    async def navigate(tab: UiTab) -> dict:
-        await context.ui.navigate(tab)
-        return {"tab": tab}
+    async def navigate(tab: UiTab, flow_id: str | None = None) -> dict:
+        await context.ui.navigate(tab, flow_id=flow_id)
+        return {"tab": tab, "flow_id": flow_id} if flow_id else {"tab": tab}
 
     async def capture(path: str | None = None) -> list[Image | dict]:
         directory = Path(context.settings.get("directory") or DEFAULT_DIRECTORY)
@@ -67,7 +67,8 @@ def activate(context: PluginContext) -> None:
         description=(
             "Open a Lanius workspace view before a capture: history (Proxy HTTP "
             "history), intercept, replay, fuzzer, target, dashboard, decoder, "
-            "diff, issues or logger."
+            "diff, issues or logger. With tab=history, flow_id selects that "
+            "flow so its request and response are shown."
         ),
     )
     context.mcp.register_tool(

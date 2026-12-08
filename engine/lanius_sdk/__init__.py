@@ -237,7 +237,7 @@ class _Host(Protocol):
         requests_per_second: float,
     ) -> Mapping[str, Any]: ...
 
-    async def ui_navigate(self, tab: UiTab) -> None: ...
+    async def ui_navigate(self, tab: UiTab, *, flow_id: str | None = None) -> None: ...
     async def ui_capture(self) -> Image: ...
 
 
@@ -484,13 +484,15 @@ class PluginUi:
     def __init__(self, host: _Host) -> None:
         self._host = host
 
-    async def navigate(self, tab: UiTab) -> None:
+    async def navigate(self, tab: UiTab, *, flow_id: str | None = None) -> None:
         """Switch the main window to a workspace tab (``ui.navigate``).
 
         ``"history"`` and ``"intercept"`` open those views of the Proxy tab.
-        Settings and Plugins cannot be opened this way.
+        With ``tab="history"``, ``flow_id`` also selects that flow so its
+        request and response are shown. Settings and Plugins cannot be
+        opened this way.
         """
-        await self._host.ui_navigate(tab)
+        await self._host.ui_navigate(tab, flow_id=flow_id)
 
     async def capture(self) -> Image:
         """Return a PNG of the main window as currently shown (``ui.capture``).

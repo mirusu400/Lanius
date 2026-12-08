@@ -757,6 +757,11 @@ class FlowStore:
                 for statement in (SEARCH_MIGRATION[0], *SEARCH_MIGRATION[2:]):
                     self._conn.execute(statement)
 
+    def has_flow(self, flow_id: str) -> bool:
+        with self._read_lock:
+            row = self._read_conn.execute("SELECT 1 FROM flows WHERE id = ?", (flow_id,)).fetchone()
+        return row is not None
+
     def get_annotation(self, flow_id: str) -> dict[str, Any] | None:
         with self._read_lock:
             exists = self._read_conn.execute("SELECT 1 FROM flows WHERE id = ?", (flow_id,)).fetchone()

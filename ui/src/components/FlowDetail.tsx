@@ -56,6 +56,8 @@ interface Props {
   initialSplit?: number;
   /** Offer the Inspector beside the exchange. */
   inspector?: boolean;
+  /** Called once the request and response of `flow` are on screen. */
+  onLoaded?: (flowId: string) => void;
 }
 
 /** How one half of the exchange is shown.
@@ -469,7 +471,7 @@ function Half({
   );
 }
 
-export function FlowDetailView({ flow, searchQuery = '', onSentToReplay, splitStorageKey = 'lanius.split.detail', initialSplit = 0.5, inspector = false }: Props) {
+export function FlowDetailView({ flow, searchQuery = '', onSentToReplay, splitStorageKey = 'lanius.split.detail', initialSplit = 0.5, inspector = false, onLoaded }: Props) {
   const t = useT();
   const addRequestScopeRule = useAddRequestScopeRule();
   const [detail, setDetail] = useState<FlowDetail | null>(null);
@@ -526,6 +528,9 @@ export function FlowDetailView({ flow, searchQuery = '', onSentToReplay, splitSt
     : false;
   const detailKey = JSON.stringify([currentFlowId, flow?.status_code, flow?.completed_at, flow?.request_size, flow?.response_size, flow?.modified, flow?.error, reveal, requestCharsetOverride, responseCharsetOverride, repairResponseMojibake]);
   const detailLoading = Boolean(flow && loadedKey !== detailKey);
+  useEffect(() => {
+    if (currentFlowId && !detailLoading) onLoaded?.(currentFlowId);
+  }, [currentFlowId, detailLoading, onLoaded]);
 
   useEffect(() => {
     if ((flow?.id ?? null) !== previousFlowId.current) {

@@ -153,6 +153,20 @@ beforeEach(() => {
           paused: [],
         });
       }
+      if (url.includes('/api/flows/missing')) {
+        return { ok: false, status: 404, statusText: 'Not Found', json: async () => ({ detail: 'flow not found' }) } as Response;
+      }
+      if (url.includes('/api/flows/old-9')) {
+        return jsonResponse({
+          ...seeded,
+          id: 'old-9',
+          host: 'old-nine.test',
+          request_headers: [['Host', 'old-nine.test']],
+          request_body: '',
+          response_headers: [['Content-Type', 'text/plain']],
+          response_body: 'old',
+        });
+      }
       if (url.includes('/api/flows/')) {
         return jsonResponse({
           ...seeded,
@@ -222,6 +236,29 @@ describe('ProxyTab', () => {
     render(<ProxyTab />);
     await screen.findByText('seeded.test');
     expect(document.querySelector('.proxy-split')?.classList.contains('split-v')).toBe(true);
+  });
+
+  it('selects a flow opened by navigation and reports once its exchange is shown', async () => {
+    const shown = vi.fn();
+    render(<ProxyTab methodFilterRequest={{ view: 'history', flow: { id: 'seed-1', shown } }} />);
+    await waitFor(() => expect(shown).toHaveBeenCalledWith());
+    expect(document.querySelector('.flow-table tbody tr.selected')?.textContent).toContain('seeded.test');
+    expect(document.querySelector('.detail-half .headers')?.textContent).toContain('seeded.test');
+  });
+
+  it('shows a navigated flow that is not on the loaded history page', async () => {
+    const shown = vi.fn();
+    render(<ProxyTab methodFilterRequest={{ view: 'history', flow: { id: 'old-9', shown } }} />);
+    await waitFor(() => expect(shown).toHaveBeenCalledWith());
+    expect(document.querySelector('.detail-half .headers')?.textContent).toContain('old-nine.test');
+    expect(document.querySelector('.flow-table tbody tr.selected')).toBeNull();
+  });
+
+  it('reports a navigated flow that cannot be loaded', async () => {
+    const shown = vi.fn();
+    render(<ProxyTab methodFilterRequest={{ view: 'history', flow: { id: 'missing', shown } }} />);
+    await waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
+    expect(shown.mock.calls[0][0]).toEqual(expect.any(String));
   });
 
   it('loads existing history from REST on mount', async () => {

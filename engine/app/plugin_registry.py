@@ -1039,11 +1039,22 @@ class PluginHost:
         except UiBridgeError as exc:
             raise PluginApiError(str(exc)) from exc
 
-    async def ui_navigate(self, tab: UiTab) -> None:
+    async def ui_navigate(self, tab: UiTab, *, flow_id: str | None = None) -> None:
         self._require_permission("ui.navigate")
         if tab not in UI_TABS:
             raise PluginApiError(f"tab must be one of: {', '.join(UI_TABS)}")
-        await self._ui_request("navigate", {"tab": tab})
+        params: dict[str, Any] = {"tab": tab}
+        if flow_id is not None:
+            if tab != "history":
+                raise PluginApiError("flow_id can only be opened in the history tab")
+            if not isinstance(flow_id, str) or not flow_id:
+                raise PluginApiError("flow_id must be a non-empty string")
+            if self.registry.store is None:
+                raise PluginApiError("project flow history is unavailable")
+            if not await asyncio.to_thread(self.registry.store.has_flow, flow_id):
+                raise PluginApiError(f"flow {flow_id} not found")
+            params["flow"] = flow_id
+        await self._ui_request("navigate", params)
 
     async def ui_capture(self) -> Image:
         self._require_permission("ui.capture")

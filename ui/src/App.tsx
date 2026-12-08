@@ -308,7 +308,26 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
     if (request.action === 'navigate') {
       const view = UI_TAB_VIEWS[request.tab];
       if (!view || (view === 'Issues' && !scannerAvailable)) throw new Error(`tab is not available: ${request.tab}`);
-      if (request.tab === 'history' || request.tab === 'intercept') {
+      if (request.tab === 'history' && request.flow) {
+        const id = request.flow;
+        // Answer only once the exchange is on screen, so a capture that
+        // follows does not catch the detail pane while it is loading.
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error(`flow ${id} did not open`)), 10_000);
+          setHistoryMethodRequest({
+            view: 'history',
+            flow: {
+              id,
+              shown: (error) => {
+                window.clearTimeout(timer);
+                if (error) reject(new Error(error));
+                else resolve();
+              },
+            },
+          });
+          setTab(view);
+        });
+      } else if (request.tab === 'history' || request.tab === 'intercept') {
         setHistoryMethodRequest({ view: request.tab });
       }
       setTab(view);

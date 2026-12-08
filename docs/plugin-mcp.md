@@ -25,7 +25,9 @@ The bundled **Screenshot** sample declares `ui.navigate` and `ui.capture`
 (SDK 1.8) and adds two tools for writing reports:
 
 - `lanius.screenshot.navigate`: open `history`, `replay` or another workspace
-  view, e.g. `{"tab": "replay"}`.
+  view, e.g. `{"tab": "replay"}`. With `{"tab": "history", "flow_id": "..."}`
+  it selects that flow and waits until its request and response are shown.
+  Flow IDs come from the `list_flows` tool.
 - `lanius.screenshot.capture`: capture the window as shown and return the PNG.
   It is also saved to `path` (an absolute `.png` file or folder) or to the
   plugin's save folder, `~/Pictures/Lanius` by default. Existing files are
