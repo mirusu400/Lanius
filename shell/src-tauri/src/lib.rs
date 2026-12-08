@@ -1636,6 +1636,7 @@ pub fn run() {
             cancel_close,
             finish_close,
             screenshot::capture_current_window,
+            screenshot::capture_current_window_png,
             update_check,
             update_install,
             update_progress

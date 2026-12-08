@@ -1,4 +1,4 @@
-# Plugin SDK 1.7
+# Plugin SDK 1.8
 
 `lanius_sdk` is the stable boundary between a plugin and the engine. Engine
 modules under `app` are internal and can change without an SDK compatibility
@@ -75,6 +75,10 @@ Inputs are checked against the inferred schema; calls have a 30-second timeout
 and a 1 MiB JSON result limit. Settings lists the owner and declared read/write
 behavior, and Plugins includes MCP tool counts and diagnostics.
 
+A tool may also return a `lanius_sdk.Image`, or a list mixing images and JSON
+values; agents receive MCP image content in the same order. Images share a
+32 MiB limit per call and publish no output schema.
+
 Safe mode and Lockdown Mode block execution. Arbitrary plugin JSON output does
 not inherit the built-in flow tools' secret masking. The standalone stdio MCP
 process does not load plugins. See [Plugin MCP Tools](plugin-mcp.md) for a
@@ -136,6 +140,28 @@ Both callbacks may be sync or async and share the 30 second contribution
 timeout and plugin diagnostics. `sides` limits which half of an exchange
 offers the tab. While plugins are suspended, for example in Lockdown Mode,
 the tabs disappear and the endpoints refuse with `LOCKDOWN_MODE_BLOCKED`.
+
+## Window navigation and capture (SDK 1.8)
+
+`context.ui` drives the Lanius window, for example to put evidence in a
+report. Each method needs a manifest permission, so loose-file plugins cannot
+use it:
+
+| Method | Permission | Effect |
+| --- | --- | --- |
+| `await context.ui.navigate(tab)` | `ui.navigate` | Switch to `history`, `intercept`, `replay`, `fuzzer`, `target`, `dashboard`, `decoder`, `diff`, `issues` or `logger` |
+| `await context.ui.capture()` | `ui.capture` | Return an `Image` (PNG) of the window as currently shown |
+
+Settings and Plugins cannot be opened, because they show tokens and plugin
+controls. The engine asks the open project window over its local event
+stream; with no window open, or after 15 seconds without an answer, the call
+raises `PluginApiError`. Each capture shows a notice naming the plugin.
+Captures include whatever is on screen, including unmasked headers. Window
+capture currently requires the macOS desktop app. Both methods are refused
+while plugins are suspended.
+
+The bundled **Screenshot** sample (`lanius.screenshot`) exposes these as the
+`navigate` and `capture` MCP tools.
 
 ## Fuzzer payload extensions
 
@@ -258,7 +284,7 @@ roles rather than copying application CSS or defining their own theme. See
 
 ## Compatibility
 
-`lanius_sdk.API_VERSION` and `context.api_version` currently report `1.7`.
+`lanius_sdk.API_VERSION` and `context.api_version` currently report `1.8`.
 Minor additions remain backward compatible. A future breaking API uses a new
 major version and package manifests declare which major versions they accept.
 

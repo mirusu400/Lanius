@@ -124,6 +124,11 @@ Views can call `clipboard.write` with `{text: "..."}` when their manifest
 declares `clipboard.write`. The host uses its cross-platform clipboard writer
 and limits text to 65,536 characters. Clipboard reads are not exposed.
 
+Backend permissions `ui.navigate` and `ui.capture` (SDK 1.8) let
+`context.ui` switch the main window's tab and capture it as a PNG. A package
+without them gets `PluginApiError`; loose-file plugins have no manifest and
+cannot use either. See [Plugin SDK](plugins-sdk.md#window-navigation-and-capture-sdk-1-8).
+
 A package can explicitly declare `ui.downloads` to allow local file downloads
 from its frame. Both the iframe sandbox and response CSP add `allow-downloads`
 only for that permission. The frame retains its opaque origin and cannot fetch

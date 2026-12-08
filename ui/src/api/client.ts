@@ -1882,6 +1882,26 @@ export async function captureWindowToClipboard(): Promise<void> {
   await internals.invoke('capture_current_window');
 }
 
+/** Capture the active Lanius window as PNG bytes. */
+export async function captureWindowPng(): Promise<ArrayBuffer> {
+  const internals = shell();
+  if (!internals) throw new Error('Window capture needs the desktop app');
+  return await internals.invoke('capture_current_window_png') as ArrayBuffer;
+}
+
+/** Answer an engine ui.request: PNG bytes for a capture, otherwise a result. */
+export async function answerUiRequest(
+  id: string,
+  answer: ArrayBuffer | { ok: boolean; error?: string },
+): Promise<void> {
+  const png = answer instanceof ArrayBuffer;
+  await request<{ ok: boolean }>(`/api/ui/requests/${encodeURIComponent(id)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': png ? 'image/png' : 'application/json' },
+    body: png ? answer : JSON.stringify(answer),
+  });
+}
+
 /** Reveal an existing local directory in the platform file manager. */
 export async function openDirectory(path: string): Promise<void> {
   const internals = shell();

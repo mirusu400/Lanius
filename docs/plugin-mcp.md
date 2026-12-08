@@ -21,6 +21,19 @@ Installation leaves the sample disabled. Notes survive disable and reload,
 and project exports carry them. Lockdown Mode permits installing the bundled
 sample locally but prevents executing it.
 
+The bundled **Screenshot** sample declares `ui.navigate` and `ui.capture`
+(SDK 1.8) and adds two tools for writing reports:
+
+- `lanius.screenshot.navigate`: open `history`, `replay` or another workspace
+  view, e.g. `{"tab": "replay"}`.
+- `lanius.screenshot.capture`: capture the window as shown and return the PNG.
+  It is also saved to `path` (an absolute `.png` file or folder) or to the
+  plugin's save folder, `~/Pictures/Lanius` by default. Existing files are
+  never replaced.
+
+Capture needs the macOS desktop app with a project open. It shows exactly what
+is on screen, so check for tokens or cookies before sharing the image.
+
 ## Register a tool
 
 Save this as `notes.py` in your configured plugins directory, refresh discovery,
@@ -107,7 +120,8 @@ loading plugins and does not expose plugin tools.
 Each call has a 30-second host timeout. Synchronous handlers run on worker
 threads so they do not block the engine event loop. Results must serialize as
 JSON, contain no non-finite numbers, and occupy at most 1 MiB when encoded as
-UTF-8 JSON. Handler failures become MCP tool errors; unexpected exception
+UTF-8 JSON. `lanius_sdk.Image` values are the exception: they become MCP image
+content and may total 32 MiB. Handler failures become MCP tool errors; unexpected exception
 details stay in the plugin's local log rather than the agent response.
 
 Safe mode and effective global/project Lockdown Mode hide plugin tools and

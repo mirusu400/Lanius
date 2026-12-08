@@ -76,6 +76,7 @@ from ..content_encoding import (
 )
 from ..egress_ip import EgressIpConfig, EgressIpMonitor, EgressPinConflict
 from ..media_storage import MEDIA_BODY_LIMIT_SETTING, MAX_MEDIA_BODY_LIMIT_MB
+from ..ui_bridge import MAX_CAPTURE_BYTES
 from ..db.store import ANNOTATION_COLORS, FlowStore
 from ..db.database_import import SQLITE_HEADER, PreparedDatabase, prepare_database
 from ..events import EventBroker
@@ -3005,6 +3006,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except PluginError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/ui/requests/{request_id}")
+    async def answer_ui_request(request_id: str, request: Request) -> dict[str, Any]:
+        """Answer a ui.request event: PNG bytes for a capture, JSON otherwise."""
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > MAX_CAPTURE_BYTES:
+                raise HTTPException(status_code=413, detail="window capture is too large")
+        if request.headers.get("content-type", "").split(";")[0].strip() == "image/png":
+            if not body.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise HTTPException(status_code=422, detail="window capture is not a PNG")
+            result: dict[str, Any] = {"ok": True, "png": bytes(body)}
+        else:
+            try:
+                payload = json.loads(body)
+            except (ValueError, UnicodeError) as exc:
+                raise HTTPException(status_code=422, detail="invalid UI answer") from exc
+            if not isinstance(payload, dict) or not isinstance(payload.get("ok"), bool):
+                raise HTTPException(status_code=422, detail="invalid UI answer")
+            result = {"ok": payload["ok"], "error": str(payload.get("error") or "")[:500]}
+        if not engine.ui.resolve(request_id, result):
+            raise HTTPException(status_code=404, detail="UI request not found")
+        return {"ok": True}
 
     @app.post("/api/plugins/{name}/enable")
     async def enable_plugin(name: str) -> dict[str, Any]:

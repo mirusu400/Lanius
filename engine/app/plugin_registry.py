@@ -24,16 +24,19 @@ from lanius_sdk import (
     ActiveScanContext,
     ActionLocation,
     Disposable,
+    Image,
     MessageSide,
     PluginApiError,
     PluginContext,
     ScanIssue,
     SettingDefinition,
     SettingScope,
+    UiTab,
 )
 
 from .addons import codecs
 from .plugin_output import capture_plugin_output
+from .ui_bridge import MAX_CAPTURE_BYTES, UI_TABS, UiBridgeError
 
 ContributionKind = Literal[
     "actions",
@@ -266,6 +269,7 @@ class ContributionRegistry:
         self.store = store
         self.scope_predicate = scope_predicate
         self.active_scan_start: Callable[..., Awaitable[Any]] | None = None
+        self.ui_request: Callable[..., Awaitable[dict[str, Any]]] | None = None
         self.plugins_suspended: Callable[[], bool] = lambda: False
         self._mcp_listeners: set[Callable[[], None]] = set()
         self._mcp_calls: dict[str, set[asyncio.Task[Any]]] = {}
@@ -295,10 +299,13 @@ class ContributionRegistry:
         ] = {}
         self._diagnostics_lock = threading.RLock()
 
-    def context(self, owner: str, resource_root: Path | None = None) -> PluginContext:
+    def context(
+        self, owner: str, resource_root: Path | None = None,
+        permissions: Iterable[str] = (),
+    ) -> PluginContext:
         self._validate_id(owner, "plugin id")
         self._attach_logger(owner)
-        return PluginContext(owner, PluginHost(self, owner, resource_root))
+        return PluginContext(owner, PluginHost(self, owner, resource_root, permissions))
 
     def subscribe_mcp_tools(self, listener: Callable[[], None]) -> Disposable:
         self._mcp_listeners.add(listener)
@@ -350,15 +357,23 @@ class ContributionRegistry:
                         self._require_mcp_tool(qualified_id, expected)
                         result = await result
                 self._require_mcp_tool(qualified_id, expected)
+                from .mcp.plugins import image_tool_result, split_images
+
+                images, data = split_images(result)
                 try:
-                    encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
+                    encoded = json.dumps(data, ensure_ascii=False, allow_nan=False)
                 except (TypeError, ValueError, OverflowError) as exc:
                     raise PluginApiError("MCP tool result must be JSON compatible") from exc
                 if len(encoded.encode()) > _MAX_ACTION_RESULT_BYTES:
                     raise PluginApiError("MCP tool result exceeds 1 MiB")
-                # Include output-schema failures in owned diagnostics, and
-                # run custom output validators exactly once.
-                converted = expected.tool.fn_metadata.convert_result(result)
+                if sum(len(image.data) for image in images) > MAX_CAPTURE_BYTES:
+                    raise PluginApiError("MCP tool images exceed 32 MiB")
+                if images:
+                    converted = image_tool_result(result)
+                else:
+                    # Include output-schema failures in owned diagnostics, and
+                    # run custom output validators exactly once.
+                    converted = expected.tool.fn_metadata.convert_result(result)
                 self._require_mcp_tool(qualified_id, expected)
                 return converted
 
@@ -1004,10 +1019,36 @@ class PluginHost:
         registry: ContributionRegistry,
         owner: str,
         resource_root: Path | None = None,
+        permissions: Iterable[str] = (),
     ) -> None:
         self.registry = registry
         self.owner = owner
         self.resource_root = resource_root
+        self.permissions = frozenset(permissions)
+
+    def _require_permission(self, permission: str) -> None:
+        if permission not in self.permissions:
+            raise PluginApiError(f"plugin manifest does not declare {permission}")
+
+    async def _ui_request(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+        self.registry.require_execution()
+        if self.registry.ui_request is None:
+            raise PluginApiError("the Lanius window is unavailable")
+        try:
+            return await self.registry.ui_request(action, params, owner=self.owner)
+        except UiBridgeError as exc:
+            raise PluginApiError(str(exc)) from exc
+
+    async def ui_navigate(self, tab: UiTab) -> None:
+        self._require_permission("ui.navigate")
+        if tab not in UI_TABS:
+            raise PluginApiError(f"tab must be one of: {', '.join(UI_TABS)}")
+        await self._ui_request("navigate", {"tab": tab})
+
+    async def ui_capture(self) -> Image:
+        self._require_permission("ui.capture")
+        result = await self._ui_request("capture", {})
+        return Image(result["png"], "image/png")
 
     def register_mcp_tool(
         self, tool_id: str, handler: Callable[..., Any], *,

@@ -278,6 +278,11 @@ export interface LocalCaptureState {
   restart_required?: boolean;
 }
 
+/** Workspace views a plugin with `ui.navigate` may open. */
+export type UiTab =
+  | 'dashboard' | 'history' | 'intercept' | 'target' | 'replay' | 'fuzzer'
+  | 'decoder' | 'diff' | 'issues' | 'logger';
+
 export type EngineEvent =
   | { type: 'hello'; data: { version: string } }
   | { type: 'flow.request' | 'flow.response' | 'flow.error'; data: FlowSummary }
@@ -321,6 +326,12 @@ export type EngineEvent =
     }
   | { type: 'plugins.changed'; data: PluginInfo[] }
   | { type: 'mcp.tools_changed'; data: Record<string, never> }
+  | {
+      type: 'ui.request';
+      data:
+        | { id: string; plugin: string; action: 'navigate'; tab: UiTab }
+        | { id: string; plugin: string; action: 'capture' };
+    }
   | { type: 'scope.changed'; data: ScopeState }
   | {
       type: 'lockdown.changed';

@@ -8,21 +8,57 @@ removes it from tools/list and makes cached wrappers refuse execution.
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import inspect
-from typing import TYPE_CHECKING, Any, Callable
+import json
+from typing import TYPE_CHECKING, Any, Callable, get_args
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp.server.subscriptions import InMemorySubscriptionBus, ToolsListChanged
-from mcp.types import Tool as ProtocolTool, ToolAnnotations
+from mcp.types import CallToolResult, ImageContent, TextContent, Tool as ProtocolTool, ToolAnnotations
 
-from lanius_sdk import PluginApiError
+from lanius_sdk import Image, PluginApiError
 
 if TYPE_CHECKING:
     from ..plugin_registry import ContributionRegistry
+
+
+def split_images(result: Any) -> tuple[list[Image], Any]:
+    """Separate SDK images from the JSON part of a plugin tool result."""
+
+    if isinstance(result, Image):
+        return [result], None
+    if not isinstance(result, (list, tuple)) or not any(isinstance(item, Image) for item in result):
+        return [], result
+    images = [item for item in result if isinstance(item, Image)]
+    data = [item for item in result if not isinstance(item, Image)]
+    return images, (data[0] if len(data) == 1 else data or None)
+
+
+def image_tool_result(result: Any) -> CallToolResult:
+    """Build MCP content in the plugin's order: images, then JSON as text."""
+
+    content: list[TextContent | ImageContent] = []
+    for item in result if isinstance(result, (list, tuple)) else (result,):
+        if not isinstance(item, Image):
+            text = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False, indent=2)
+            content.append(TextContent(type="text", text=text))
+        elif isinstance(item.data, bytes) and item.mime_type in ("image/png", "image/jpeg"):
+            content.append(ImageContent(
+                type="image", data=base64.b64encode(item.data).decode("ascii"),
+                mime_type=item.mime_type,
+            ))
+        else:
+            raise PluginApiError("MCP images need bytes and a PNG or JPEG MIME type")
+    return CallToolResult(content=content)
+
+
+def _mentions_image(annotation: Any) -> bool:
+    return annotation is Image or any(_mentions_image(arg) for arg in get_args(annotation))
 
 
 class RegisteredTool:
@@ -45,6 +81,10 @@ class RegisteredTool:
             except PluginApiError as exc:
                 raise ToolError(str(exc)) from exc
 
+        # Image results are converted by the registry, so they publish no
+        # output schema; the MCP SDK cannot describe the owned Image type.
+        if _mentions_image(signature.return_annotation):
+            signature = signature.replace(return_annotation=inspect.Signature.empty)
         # Resolve forward annotations in the plugin's globals before handing
         # an async wrapper from this module to the SDK's schema generator.
         invoke.__signature__ = signature  # type: ignore[attr-defined]

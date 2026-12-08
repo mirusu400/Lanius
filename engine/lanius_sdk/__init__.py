@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-API_VERSION = "1.7"
+API_VERSION = "1.8"
 
 ActionLocation = Literal[
     "global", "history", "flow", "request", "response", "replay", "fuzzer", "target", "plugin"
@@ -23,6 +23,10 @@ IssueSeverity = Literal["info", "low", "medium", "high", "critical"]
 IssueConfidence = Literal["tentative", "firm", "certain"]
 InsertionPointKind = Literal["query", "header", "path", "form", "json", "body", "request"]
 MessageSide = Literal["request", "response"]
+UiTab = Literal[
+    "dashboard", "history", "intercept", "target", "replay", "fuzzer",
+    "decoder", "diff", "issues", "logger",
+]
 
 
 class PluginApiError(ValueError):
@@ -49,6 +53,14 @@ class Disposable:
 
     def __exit__(self, *_args: object) -> None:
         self.dispose()
+
+
+@dataclass(frozen=True, slots=True)
+class Image:
+    """Image bytes an MCP tool can return, alone or in a list beside JSON data."""
+
+    data: bytes
+    mime_type: Literal["image/png", "image/jpeg"] = "image/png"
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +236,9 @@ class _Host(Protocol):
         self, check_id: str, flow_id: str, *, concurrency: int,
         requests_per_second: float,
     ) -> Mapping[str, Any]: ...
+
+    async def ui_navigate(self, tab: UiTab) -> None: ...
+    async def ui_capture(self) -> Image: ...
 
 
 class Actions:
@@ -463,6 +478,28 @@ class Flows:
         )
 
 
+class PluginUi:
+    """Drive the Lanius window. Each call needs its manifest permission."""
+
+    def __init__(self, host: _Host) -> None:
+        self._host = host
+
+    async def navigate(self, tab: UiTab) -> None:
+        """Switch the main window to a workspace tab (``ui.navigate``).
+
+        ``"history"`` and ``"intercept"`` open those views of the Proxy tab.
+        Settings and Plugins cannot be opened this way.
+        """
+        await self._host.ui_navigate(tab)
+
+    async def capture(self) -> Image:
+        """Return a PNG of the main window as currently shown (``ui.capture``).
+
+        The user sees a notice each time. Window capture is macOS only.
+        """
+        return await self._host.ui_capture()
+
+
 class McpTools:
     """Plugin-owned tools exposed by the running engine's HTTP MCP server."""
 
@@ -475,7 +512,8 @@ class McpTools:
     ) -> Disposable:
         """Register a typed sync/async function; its result must be JSON data.
 
-        Names are qualified by plugin ID. ``read_only`` is a declaration for
+        A result may also be an :class:`Image`, or a list mixing images and
+        JSON values. Names are qualified by plugin ID. ``read_only`` is a declaration for
         clients and the Settings UI, not a permission or sandbox boundary.
         """
         return self._host.register_mcp_tool(
@@ -500,6 +538,7 @@ class PluginContext:
         self.scanner = Scanner(host)
         self.flows = Flows(host)
         self.mcp = McpTools(host)
+        self.ui = PluginUi(host)
         self.log = logging.getLogger(f"lanius.plugin.{plugin_id}")
 
 
@@ -508,6 +547,7 @@ __all__ = [
     "ActionLocation",
     "ActiveScanContext",
     "Disposable",
+    "Image",
     "InsertionPoint",
     "InsertionPointKind",
     "IssueConfidence",
@@ -518,8 +558,10 @@ __all__ = [
     "MessageSide",
     "MessageViews",
     "PluginResources",
+    "PluginUi",
     "ScanIssue",
     "SettingDefinition",
     "SettingKind",
     "SettingScope",
+    "UiTab",
 ]

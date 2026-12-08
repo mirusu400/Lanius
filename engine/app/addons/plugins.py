@@ -704,7 +704,8 @@ class PluginManager:
             if plugin.package_root is not None
             else None
         )
-        result = activate(self.registry.context(plugin.name, resource_root))
+        permissions = (plugin.meta.get("package") or {}).get("permissions", [])
+        result = activate(self.registry.context(plugin.name, resource_root, permissions))
         if inspect.isawaitable(result):
             close = getattr(result, "close", None)
             if close is not None:

@@ -45,6 +45,7 @@ from .egress_pin import EgressPinPolicy
 from .lockdown import LockdownPolicy
 from .db.store import FlowStore
 from .events import EventBroker
+from .ui_bridge import UiBridge
 from .tls import (
     DEFAULT_PROFILE,
     PROFILES as TLS_PROFILES,
@@ -369,6 +370,8 @@ class ProxyEngine:
             self.scope,
         )
         self.plugins.registry.active_scan_start = self.scanner.start_active
+        self.ui = UiBridge(broker)
+        self.plugins.registry.ui_request = self.ui.request
         self._task: asyncio.Task[None] | None = None
         # Why the proxy is not listening, when it failed to start. The API
         # stays up so the user can fix the listener from the app itself.

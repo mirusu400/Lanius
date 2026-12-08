@@ -1,7 +1,8 @@
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type DragEvent } from "react";
-import { captureWindowToClipboard, getInterceptState, getLockdown, getRun, getScannerState, isDesktop, putWorkspace } from "./api/client";
+import { answerUiRequest, captureWindowPng, captureWindowToClipboard, getInterceptState, getLockdown, getRun, getScannerState, isDesktop, putWorkspace } from "./api/client";
 import { LOCKDOWN_BLOCKED, LOCKDOWN_CHANGED, notifyLockdownChanged } from "./lockdownEvents";
 import { connectStream } from "./api/stream";
+import type { EngineEvent, UiTab } from "./api/types";
 import { ProjectPicker } from "./ProjectPicker";
 import { closeProject, currentProject, type Project } from "./projects";
 import {
@@ -76,6 +77,21 @@ import "./App.css";
 import "./themePresets.css";
 
 export type { Tab } from "./tabOrder";
+
+type UiRequest = Extract<EngineEvent, { type: 'ui.request' }>['data'];
+
+const UI_TAB_VIEWS: Record<UiTab, Tab> = {
+  dashboard: 'Dashboard',
+  history: 'Proxy',
+  intercept: 'Proxy',
+  target: 'Target',
+  replay: 'Replay',
+  fuzzer: 'Fuzzer',
+  decoder: 'Decoder',
+  diff: 'Diff',
+  issues: 'Issues',
+  logger: 'Logger',
+};
 
 export default function App() {
   const t = useT();
@@ -218,7 +234,7 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
   const { result: updates } = useUpdates();
   const updateAvailable = updates?.update_available ?? false;
   const [lockdownActive, setLockdownActive] = useState(false);
-  const { showToast } = useToast();
+  const { showToast, dismissToast } = useToast();
   const notifyFuzzerFinished = useFuzzerCompletionToast();
   const [settingsImport, setSettingsImport] = useState<SettingsImportCandidate | null>(null);
   const queueSettingsImport = useCallback((file: File) => {
@@ -284,6 +300,38 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
       .catch(() => undefined);
   }, []);
 
+  // Plugins with ui.navigate / ui.capture drive the window through the engine.
+  // A ref keeps the stream subscription from reconnecting on every render.
+  const pluginCapturing = useRef(false);
+  const answerPluginUiRequest = useRef<(request: UiRequest) => Promise<void>>(async () => undefined);
+  const handlePluginUiRequest = useCallback(async (request: UiRequest) => {
+    if (request.action === 'navigate') {
+      const view = UI_TAB_VIEWS[request.tab];
+      if (!view || (view === 'Issues' && !scannerAvailable)) throw new Error(`tab is not available: ${request.tab}`);
+      if (request.tab === 'history' || request.tab === 'intercept') {
+        setHistoryMethodRequest({ view: request.tab });
+      }
+      setTab(view);
+      await answerUiRequest(request.id, { ok: true });
+      return;
+    }
+    if (pluginCapturing.current) throw new Error(t('screenshot.pluginBusy'));
+    pluginCapturing.current = true;
+    try {
+      dismissToast();
+      // Let React commit a navigation or toast removal before the snapshot.
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
+      const png = await captureWindowPng();
+      await answerUiRequest(request.id, png);
+      showToast({ message: t('screenshot.pluginCaptured', { plugin: request.plugin }), tone: 'info' });
+    } finally {
+      pluginCapturing.current = false;
+    }
+  }, [dismissToast, scannerAvailable, setTab, showToast, t]);
+  useLayoutEffect(() => {
+    answerPluginUiRequest.current = handlePluginUiRequest;
+  }, [handlePluginUiRequest]);
+
   useEffect(() => connectStream({
     // Events missed while disconnected are recovered from the engine.
     onState: (state) => { if (state === 'open') refreshHeld(); },
@@ -312,6 +360,14 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
       }
       if (event.type === 'plugins.changed') {
         refreshScannerAvailability();
+        return;
+      }
+      if (event.type === 'ui.request') {
+        const request = event.data;
+        void answerPluginUiRequest.current(request).catch((reason: unknown) => {
+          const error = reason instanceof Error ? reason.message : String(reason);
+          void answerUiRequest(request.id, { ok: false, error }).catch(() => undefined);
+        });
         return;
       }
       if (event.type === 'engine.egress_pin_blocked') {
