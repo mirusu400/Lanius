@@ -21,6 +21,21 @@ afterEach(() => {
 });
 
 describe('anonymous usage metering lifecycle', () => {
+  it('recognizes only Lanius own PostHog delivery as internal traffic', async () => {
+    const analytics = await import('./analytics');
+    const delivery = {
+      scheme: 'https',
+      method: 'POST',
+      host: 'eu.i.posthog.com',
+      path: '/i/v1/analytics/events',
+    };
+
+    expect(analytics.isLaniusAnalyticsDelivery(delivery)).toBe(true);
+    expect(analytics.isLaniusAnalyticsDelivery({ ...delivery, method: 'GET' })).toBe(false);
+    expect(analytics.isLaniusAnalyticsDelivery({ ...delivery, host: 'example.com' })).toBe(false);
+    expect(analytics.isLaniusAnalyticsDelivery({ ...delivery, path: '/other' })).toBe(false);
+  });
+
   it('refreshes consent and Lockdown status after the project engine starts', async () => {
     const invoke = shell();
     const analytics = await import('./analytics');

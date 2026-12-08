@@ -8,6 +8,7 @@ import {
   startAnalytics,
   type AnalyticsStatus,
 } from './api/client';
+import type { FlowSummary } from './api/types';
 import { LOCKDOWN_CHANGED } from './lockdownEvents';
 
 export const ANALYTICS_CHANGED = 'lanius:analytics-changed';
@@ -18,6 +19,10 @@ const FLUSH_MS = 15 * 60_000;
 const UI_IDLE_MS = 5 * 60_000;
 const PROXY_ACTIVE_MS = 60_000;
 const MAX_TICK_SECONDS = 30;
+const POSTHOG_CAPTURE_HOST = 'eu.i.posthog.com';
+const POSTHOG_CAPTURE_PATH = '/i/v1/analytics/events';
+
+type ProxyActivityFlow = Pick<FlowSummary, 'scheme' | 'method' | 'host' | 'path'>;
 
 let installed = false;
 let enabled = false;
@@ -148,8 +153,17 @@ export function analyticsProjectClosed() {
   resetCounters();
 }
 
-/** One request extends a traffic-activity bucket; no request data is retained. */
-export function recordProxyActivity() {
+/** Keep Lanius's own analytics delivery out of the user-traffic estimate. */
+export function isLaniusAnalyticsDelivery(flow: ProxyActivityFlow): boolean {
+  return flow.scheme?.toLowerCase() === 'https'
+    && flow.method?.toUpperCase() === 'POST'
+    && flow.host?.toLowerCase() === POSTHOG_CAPTURE_HOST
+    && flow.path === POSTHOG_CAPTURE_PATH;
+}
+
+/** One user request extends a traffic-activity bucket; no request data is retained. */
+export function recordProxyActivity(flow: ProxyActivityFlow) {
+  if (isLaniusAnalyticsDelivery(flow)) return;
   if (enabled && projectReady) proxyActiveUntil = Date.now() + PROXY_ACTIVE_MS;
 }
 

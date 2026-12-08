@@ -336,7 +336,7 @@ function WorkspaceApp({ project, onLeave }: { project: Project | null; onLeave: 
     // Events missed while disconnected are recovered from the engine.
     onState: (state) => { if (state === 'open') refreshHeld(); },
     onEvent: (event) => {
-      if (event.type === 'flow.request') recordProxyActivity();
+      if (event.type === 'flow.request') recordProxyActivity(event.data);
       if (event.type === 'lockdown.changed') {
         notifyLockdownChanged();
         return;
