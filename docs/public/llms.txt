@@ -1,0 +1,48 @@
+# Lanius
+
+> Lanius is a local-first web security workspace built on mitmproxy for humans and AI agents.
+
+Lanius captures, inspects, edits, and replays HTTP traffic in persistent local projects. It combines a desktop proxy workflow with native MCP tools, an extensible plugin platform, and Lockdown Mode for sensitive networks.
+
+## Start here
+
+- [Product overview](https://lanius.app/): What Lanius is, its primary capabilities, and how it compares with other web security proxies.
+- [Product tour](https://lanius.app/showcase): A visual walkthrough of the main workspace and testing workflow.
+- [Features](https://lanius.app/features): An overview of Lanius features and documentation.
+- [Projects](https://lanius.app/projects): How captures, settings, and testing history are stored in project workspaces.
+
+## Inspect and modify traffic
+
+- [Proxy History](https://lanius.app/proxy): Capture, search, inspect, and manage HTTP traffic.
+- [Intercept](https://lanius.app/intercept): Pause and edit requests or responses before forwarding them.
+- [WebSockets](https://lanius.app/websockets): Inspect and resend WebSocket messages.
+- [Target](https://lanius.app/target): Organize observed hosts and endpoints in the site map.
+- [Raw TCP](https://lanius.app/raw-tcp): Work with non-HTTP TCP connections.
+
+## Test requests
+
+- [Replay](https://lanius.app/replay): Edit, resend, and compare individual HTTP requests.
+- [Fuzzer](https://lanius.app/fuzzer): Run payload-based request testing.
+- [Decoder and Diff](https://lanius.app/decoder-diff): Transform encoded data and compare response content.
+- [Issues](https://lanius.app/issues): Review findings produced during testing.
+
+## AI agents and plugins
+
+- [AI Agents](https://lanius.app/ai-agents): Connect AI agents to a running Lanius project through MCP.
+- [Plugin MCP Tools](https://lanius.app/plugin-mcp): Expose plugin-defined tools to connected MCP clients.
+- [Plugin SDK](https://lanius.app/plugins-sdk): Build plugins using the first-party Python SDK.
+- [Plugin Packages](https://lanius.app/plugin-packages): Package, install, and manage plugins.
+- [Plugin Catalogues](https://lanius.app/plugin-catalogues): Discover plugins from configured catalogues.
+
+## Security and configuration
+
+- [Lockdown Mode](https://lanius.app/lockdown-mode): Restrict product-owned outbound connections and suspend plugins on sensitive networks.
+- [Settings](https://lanius.app/settings): Configure Lanius behavior and project preferences.
+- [Usage Analytics](https://lanius.app/usage-analytics): Understand the local analytics and privacy controls.
+- [Cookie Import](https://lanius.app/cookie-import): Import browser cookies into testing workflows.
+
+## Project resources
+
+- [GitHub repository](https://github.com/mirusu400/Lanius): Source code, issue tracker, and contribution history.
+- [Latest release](https://github.com/mirusu400/Lanius/releases/latest): Download the newest published Lanius release.
+- [한국어 개요](https://lanius.app/ko/): Korean-language product overview.
