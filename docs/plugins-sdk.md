@@ -157,8 +157,9 @@ controls. The engine asks the open project window over its local event
 stream; with no window open, or after 15 seconds without an answer, the call
 raises `PluginApiError`. Each capture shows a notice naming the plugin.
 Captures include whatever is on screen, including unmasked headers. Window
-capture currently requires the macOS desktop app. Both methods are refused
-while plugins are suspended.
+capture needs the desktop app on macOS, Windows or Linux, and fails while
+the window is minimised on Windows and Linux. Both methods are refused while
+plugins are suspended.
 
 The bundled **Screenshot** sample (`lanius.screenshot`) exposes these as the
 `navigate` and `capture` MCP tools.

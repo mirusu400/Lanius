@@ -2266,6 +2266,7 @@ name = "lanius"
 version = "0.9.0"
 dependencies = [
  "block2",
+ "cairo-rs",
  "fontdb",
  "getrandom 0.3.4",
  "libc",
@@ -2273,6 +2274,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
+ "png 0.17.16",
  "reqwest",
  "rustls",
  "serde",
@@ -2288,6 +2290,8 @@ dependencies = [
  "time",
  "tokio",
  "webkit2gtk",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

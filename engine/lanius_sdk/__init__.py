@@ -495,7 +495,7 @@ class PluginUi:
     async def capture(self) -> Image:
         """Return a PNG of the main window as currently shown (``ui.capture``).
 
-        The user sees a notice each time. Window capture is macOS only.
+        The user sees a notice each time. Window capture needs the desktop app.
         """
         return await self._host.ui_capture()
 

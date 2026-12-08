@@ -197,3 +197,16 @@ jobs:
       - name: Tests
         working-directory: shell/src-tauri
         run: cargo test
+
+      # Each OS captures the window through a different webview API, so open
+      # a real window and check the PNG it produces.
+      - name: Window capture smoke test
+        working-directory: shell/src-tauri
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get install -y xvfb dbus-x11
+            xvfb-run -a dbus-run-session cargo run --example capture_smoke
+          else
+            cargo run --example capture_smoke
+          fi

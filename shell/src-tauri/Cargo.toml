@@ -46,9 +46,20 @@ libc = "0.2.189"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "2.0.2"
+# Window capture encodes WebKitGTK's cairo snapshot as PNG.
+cairo-rs = { version = "0.18", features = ["png"] }
+
+# Window capture uses WebView2 CapturePreview; versions match wry's.
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "0.38"
+windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSBitmapImageRep", "NSImage", "NSImageRep", "NSPasteboard"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSDictionary", "NSError"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebView", "WKSnapshotConfiguration", "block2"] }
+
+[dev-dependencies]
+# Decodes the PNG in the capture smoke test example.
+png = "0.17"

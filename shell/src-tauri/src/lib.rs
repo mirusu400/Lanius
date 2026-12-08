@@ -1569,6 +1569,13 @@ fn update_progress(progress: State<'_, Arc<UpdateProgress>>) -> UpdateProgressRe
     }
 }
 
+/// Capture a window the way the MCP `ui.capture` tool does. Public only for
+/// the `capture_smoke` example, which checks it against a real webview.
+#[doc(hidden)]
+pub async fn capture_window_png(window: tauri::WebviewWindow) -> Result<Vec<u8>, String> {
+    screenshot::capture_png(window).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]

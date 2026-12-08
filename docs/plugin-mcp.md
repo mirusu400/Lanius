@@ -31,7 +31,7 @@ The bundled **Screenshot** sample declares `ui.navigate` and `ui.capture`
   plugin's save folder, `~/Pictures/Lanius` by default. Existing files are
   never replaced.
 
-Capture needs the macOS desktop app with a project open. It shows exactly what
+Capture needs the desktop app with a project open. It shows exactly what
 is on screen, so check for tokens or cookies before sharing the image.
 
 ## Register a tool
