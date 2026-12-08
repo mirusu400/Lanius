@@ -22,11 +22,13 @@ import {
   desktopUpdateCheck,
   desktopUpdateInstall,
   desktopUpdateProgress,
+  supportsLinuxManualUpdate,
   type UpdateChannel,
   type UpdateCheck,
   type UpdateOffer,
   type UpdateRelease,
 } from '../../api/client';
+import { copyTextToClipboard } from '../../clipboard';
 import { ExternalLink } from '../../components/ExternalLink';
 import { flushAutosaves } from '../autosave';
 import { useSettingsToast } from '../../components/useSettingsToast';
@@ -36,6 +38,14 @@ import { useSettingsToast } from '../../components/useSettingsToast';
 const PROGRESS_INTERVAL_MS = 400;
 
 const RELEASES = 'https://github.com/mirusu400/Lanius/releases';
+const MANUAL_UPDATE_COMMAND = 'curl -fsSL https://lanius.app/update.sh | sh';
+
+function lockdownError(error: unknown): 'blocked' | 'unavailable' | null {
+  const message = String(error);
+  if (message.includes('LOCKDOWN_MODE_BLOCKED')) return 'blocked';
+  if (message.includes('LOCKDOWN_STATUS_UNAVAILABLE')) return 'unavailable';
+  return null;
+}
 
 /** A published build, named the way its release page names it. */
 function releaseLabel(release: UpdateRelease | null): string | null {
@@ -62,15 +72,23 @@ export function UpdatesSection() {
   // build made without a signing key has no updater to do it with.
   const [installing, setInstalling] = useState(false);
   const [percent, setPercent] = useState<number | null>(null);
-  const [installError, setInstallError] = useState<string | null>(null);
+  const [installError, setInstallError] = useState<{
+    checked: UpdateCheck;
+    message: string;
+    allowManual: boolean;
+  } | null>(null);
   const desktop = canInstallUpdates();
   // What the shell's own updater found. The engine's answer and this one
   // are different questions: the engine compares commits and can always
   // link to a download, while only a signed build with an updater in it
   // can be installed from here. A button that cannot work is worse than
   // no button, so it appears only once the shell has confirmed it.
-  const [offer, setOffer] = useState<{ checked: UpdateCheck; update: UpdateOffer } | null>(null);
-  const [offerStatusUnavailableFor, setOfferStatusUnavailableFor] = useState<UpdateCheck | null>(null);
+  const [offer, setOffer] = useState<{
+    checked: UpdateCheck;
+    update: UpdateOffer | null;
+    lockdown: ReturnType<typeof lockdownError>;
+  } | null>(null);
+  const [linuxManualUpdate, setLinuxManualUpdate] = useState(false);
 
   // The startup check may land while this screen is open, and the
   // timestamp lives in storage rather than in the result.
@@ -82,28 +100,26 @@ export function UpdatesSection() {
   useEffect(() => {
     if (!desktop || !available || !result) return;
     let live = true;
-    const selectedChannel = result.channel;
-    void desktopUpdateCheck(selectedChannel)
+    void desktopUpdateCheck(result.channel)
       .then((found) => {
-        if (live) {
-          setOffer(found ? { checked: result, update: found } : null);
-          setOfferStatusUnavailableFor(null);
-        }
+        if (live) setOffer({ checked: result, update: found, lockdown: null });
       })
-      // A build with no signing key has no updater, which is a working
-      // build: it just cannot install its own replacement.
       .catch((err: unknown) => {
-        if (live) {
-          setOffer(null);
-          setOfferStatusUnavailableFor(
-            String(err).includes('LOCKDOWN_STATUS_UNAVAILABLE') ? result : null,
-          );
-        }
+        if (live) setOffer({ checked: result, update: null, lockdown: lockdownError(err) });
       });
     return () => {
       live = false;
     };
   }, [desktop, available, result]);
+
+  useEffect(() => {
+    if (!desktop || !available) return;
+    let live = true;
+    void supportsLinuxManualUpdate()
+      .then((supported) => { if (live) setLinuxManualUpdate(supported); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [desktop, available]);
 
   const chooseChannel = (next: UpdateChannel | 'auto') => {
     setChannel(next);
@@ -139,9 +155,14 @@ export function UpdatesSection() {
       // everywhere else the app restarts itself onto the new build.
       await desktopUpdateInstall(result.channel);
     } catch (err) {
-      setInstallError(String(err).includes('LOCKDOWN_STATUS_UNAVAILABLE')
-        ? t('updates.lockdownStatusUnavailable')
-        : String(err instanceof Error ? err.message : err));
+      const lockdown = lockdownError(err);
+      setInstallError({
+        checked: result,
+        message: lockdown === 'unavailable'
+          ? t('updates.lockdownStatusUnavailable')
+          : String(err instanceof Error ? err.message : err),
+        allowManual: lockdown === null,
+      });
       setInstalling(false);
     } finally {
       window.clearInterval(timer);
@@ -156,8 +177,15 @@ export function UpdatesSection() {
   };
 
   const latest = result?.latest ?? null;
-  const matchingOffer = offer?.checked === result ? offer.update : null;
-  const offerStatusUnavailable = offerStatusUnavailableFor === result;
+  const checkedOffer = offer?.checked === result ? offer : null;
+  const matchingOffer = checkedOffer?.update;
+  const matchingError = installError?.checked === result ? installError : null;
+  const release = result?.current.release;
+  const installedChannel = !release || release.startsWith('nightly') ? 'nightly' : 'stable';
+  const canUpdateManually = linuxManualUpdate && checkedOffer && !checkedOffer.lockdown
+    && result?.channel === installedChannel
+    && !busy && !error && !installing && (channel === 'auto' || channel === result?.channel)
+    && (!matchingOffer || matchingError?.allowManual);
   const verdict = () => {
     if (!result) return null;
     if (available) {
@@ -175,15 +203,22 @@ export function UpdatesSection() {
             </ExternalLink>
           </div>
           {matchingOffer && <p className="muted">{t('updates.installHelp')}</p>}
-          {offerStatusUnavailable && (
+          {checkedOffer?.lockdown === 'unavailable' && (
             <div className="banner error">{t('updates.lockdownStatusUnavailable')}</div>
           )}
-          {installError && (
-            // Usually a build with no signing key, or a package that
-            // cannot replace itself. The download link still works.
+          {matchingError && (
             <div className="banner error">
-              {t('updates.installFailed', { message: installError })}
+              {t('updates.installFailed', { message: matchingError.message })}
             </div>
+          )}
+          {canUpdateManually && (
+            <>
+              <p className="muted">{t('updates.manualHelp')}</p>
+              <pre className="mono settings-code"><code>{MANUAL_UPDATE_COMMAND}</code></pre>
+              <button type="button" onClick={() => copyTextToClipboard(MANUAL_UPDATE_COMMAND, t('menu.copied'))}>
+                {t('updates.copyCommand')}
+              </button>
+            </>
           )}
         </>
       );

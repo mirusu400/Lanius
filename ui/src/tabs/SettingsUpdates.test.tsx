@@ -22,6 +22,8 @@ const nightly = {
   prerelease: true,
 };
 
+const manualCommand = 'curl -fsSL https://lanius.app/update.sh | sh';
+
 const base: UpdateCheck = {
   checked_at: '2026-09-28T11:00:00+00:00',
   channel: 'nightly',
@@ -75,7 +77,7 @@ afterEach(() => {
 
 /** Pretend to be the desktop shell, which is the half that can install. */
 function mockShell(handlers: Record<string, () => unknown> = {}) {
-  const invoke = vi.fn(async (cmd: string, _args?: { channel: string }) => {
+  const invoke = vi.fn(async (cmd: string, _args?: unknown) => {
     const handler = handlers[cmd];
     if (handler) return handler();
     if (cmd === 'update_progress') return { downloaded: 0, total: null };
@@ -212,6 +214,52 @@ describe('installing from inside the app', () => {
     await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
     await screen.findByText(t('updates.download'));
     expect(screen.queryByRole('button', { name: t('updates.install') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('updates.copyCommand') })).toBeNull();
+  });
+
+  it('copies the one-line updater for a Debian installation', async () => {
+    const invoke = mockShell({
+      supports_linux_manual_update: () => true,
+      update_check: () => { throw new Error('in-app updates require an AppImage on Linux'); },
+    });
+    mockCheck();
+    renderWithI18n(<UpdatesSection />);
+    await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
+    const copy = await screen.findByRole('button', { name: t('updates.copyCommand') });
+    expect(screen.getByText(manualCommand)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t('updates.install') })).toBeNull();
+    await userEvent.click(copy);
+    expect(invoke).toHaveBeenCalledWith(
+      'plugin:clipboard-manager|write_text', { text: manualCommand, label: undefined }, undefined,
+    );
+  });
+
+  it('offers to replace the running AppImage if an in-app install fails', async () => {
+    mockShell({
+      supports_linux_manual_update: () => true,
+      update_install: () => { throw new Error('update failed'); },
+    });
+    mockCheck();
+    renderWithI18n(<UpdatesSection />);
+    await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
+    const install = await screen.findByRole('button', { name: t('updates.install') });
+    expect(screen.queryByRole('button', { name: t('updates.copyCommand') })).toBeNull();
+    await userEvent.click(install);
+    await screen.findByRole('button', { name: t('updates.copyCommand') });
+    expect(screen.getByText(manualCommand)).toBeTruthy();
+  });
+
+  it('uses the release link when a different update channel is selected', async () => {
+    const invoke = mockShell({
+      supports_linux_manual_update: () => true,
+      update_check: () => null,
+    });
+    mockCheck({ channel: 'stable', latest: { ...nightly, channel: 'stable' } });
+    renderWithI18n(<UpdatesSection />);
+    await userEvent.selectOptions(screen.getByLabelText(t('updates.channel')), 'stable');
+    await screen.findByText(t('updates.download'));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('supports_linux_manual_update'));
+    expect(screen.queryByRole('button', { name: t('updates.copyCommand') })).toBeNull();
   });
 
   it('asks the shell to install it', async () => {
@@ -260,6 +308,7 @@ describe('installing from inside the app', () => {
     const blocked = vi.fn();
     window.addEventListener(LOCKDOWN_BLOCKED, blocked);
     mockShell({
+      supports_linux_manual_update: () => true,
       update_check: () => {
         throw new Error('LOCKDOWN_STATUS_UNAVAILABLE: engine did not answer');
       },
@@ -270,6 +319,7 @@ describe('installing from inside the app', () => {
     expect(await screen.findByText(t('updates.lockdownStatusUnavailable'))).toBeTruthy();
     expect(blocked).not.toHaveBeenCalled();
     expect(screen.getByText(t('updates.download'))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t('updates.copyCommand') })).toBeNull();
     window.removeEventListener(LOCKDOWN_BLOCKED, blocked);
   });
 
@@ -322,6 +372,7 @@ describe('installing from inside the app', () => {
     const blocked = vi.fn();
     window.addEventListener(LOCKDOWN_BLOCKED, blocked);
     mockShell({
+      supports_linux_manual_update: () => true,
       update_install: () => {
         throw new Error('LOCKDOWN_STATUS_UNAVAILABLE');
       },
@@ -334,6 +385,7 @@ describe('installing from inside the app', () => {
       message: t('updates.lockdownStatusUnavailable'),
     }))).toBeTruthy();
     expect(blocked).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: t('updates.copyCommand') })).toBeNull();
     window.removeEventListener(LOCKDOWN_BLOCKED, blocked);
   });
 });

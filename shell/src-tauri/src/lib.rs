@@ -1473,22 +1473,40 @@ pub struct UpdateProgressReport {
     pub total: Option<u64>,
 }
 
+/// Whether the Linux terminal updater supports this installation.
+#[tauri::command]
+fn supports_linux_manual_update() -> bool {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use tauri::utils::{config::BundleType, platform::bundle_type};
+
+        matches!(bundle_type(), Some(BundleType::Deb | BundleType::AppImage))
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        false
+    }
+}
+
 /// Is there a signed build to install, according to the shell?
 ///
 /// This is the engine's question asked again by the half that can act on
 /// the answer: the engine compares commits and hands out a link, while
 /// the updater checks the signed manifest it is allowed to install from.
-/// A build with no updater configured says so, and the interface falls
-/// back to the download link.
+/// A build with no updater configured says so, and the interface offers
+/// a manual update when it can identify the installation.
 #[tauri::command]
 async fn update_check(
     app: tauri::AppHandle,
     channel: UpdateChannel,
 ) -> Result<Option<UpdateOffer>, String> {
-    let updater = updater_for_channel(&app, channel)?;
-    let found =
-        monitored_product_egress(async { updater.check().await.map_err(|err| err.to_string()) })
-            .await?;
+    let found = monitored_product_egress(async {
+        updater_for_channel(&app, channel)?
+            .check()
+            .await
+            .map_err(|err| err.to_string())
+    })
+    .await?;
     Ok(found.map(|update| UpdateOffer {
         version: update.version.clone(),
         current_version: update.current_version.clone(),
@@ -1644,6 +1662,7 @@ pub fn run() {
             finish_close,
             screenshot::capture_current_window,
             screenshot::capture_current_window_png,
+            supports_linux_manual_update,
             update_check,
             update_install,
             update_progress

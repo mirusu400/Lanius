@@ -5,6 +5,7 @@
 #
 # Options (after `sh -s --` when piped):
 #   --nightly     install the rolling nightly build instead of the stable one
+#   --update      update an existing Linux installation on its current channel
 #   --force       reinstall even when the installed version is current or newer
 #   --uninstall   remove what this script installed (projects are kept)
 #   --help        show this help
@@ -183,10 +184,11 @@ banner() {
 }
 
 usage() {
-  say "Usage: install.sh [--nightly] [--force] [--uninstall] [--help]"
+  say "Usage: install.sh [--nightly] [--force] [--update | --uninstall] [--help]"
   say ""
   say "  curl -fsSL https://lanius.app/install.sh | sh"
   say "  curl -fsSL https://lanius.app/install.sh | sh -s -- --nightly"
+  say "  curl -fsSL https://lanius.app/update.sh | sh"
   say "  curl -fsSL https://lanius.app/install.sh | sh -s -- --uninstall"
 }
 
@@ -297,13 +299,22 @@ verify() {
       ;;
     *)
       fetch "$3" "$TMP/SHA256SUMS" || die "Could not download SHA256SUMS"
-      expected=$(awk -v f="$2" '$2 == f || $2 == "*" f { print $1; exit }' "$TMP/SHA256SUMS")
-      [ -n "$expected" ] || die "SHA256SUMS does not list $2"
+      expected=$(published_checksum "$2")
       ;;
   esac
+  verify_checksum "$1" "$expected"
+}
+
+published_checksum() {
+  checksum=$(awk -v f="$1" '$2 == f || $2 == "*" f { print $1; exit }' "$TMP/SHA256SUMS")
+  [ -n "$checksum" ] || die "SHA256SUMS does not list $1"
+  printf '%s\n' "$checksum"
+}
+
+verify_checksum() {
   actual=$(sha256_of "$1") || die "sha256sum or shasum is required"
-  if [ "$actual" != "$expected" ]; then
-    die "Checksum mismatch for $2 (expected $expected, got $actual)"
+  if [ "$actual" != "$2" ]; then
+    die "Checksum mismatch for ${1##*/} (expected $2, got $actual)"
   fi
   ok "Checksum verified"
 }
@@ -401,6 +412,135 @@ linux_installed_version() {
 linux_running() {
   linux_paths
   pgrep -f "$appimage" >/dev/null 2>&1
+}
+
+# Check the AppImage runtime marker without launching the application.
+is_appimage() {
+  [ -f "$1" ] && [ "$(od -An -tx1 -j 8 -N 3 -- "$1" 2>/dev/null | tr -d ' \n')" = 414902 ]
+}
+
+linux_update_target() {
+  linux_paths
+  deb_version=""
+  if has dpkg-query; then
+    deb_version=$(dpkg-query -W -f='${Status} ${Version}\n' lanius 2>/dev/null |
+      awk '$2 == "ok" && $3 == "installed" { print $4 }')
+  fi
+
+  update_kind=appimage
+  update_path=""
+  if is_appimage "$appimage"; then
+    update_path=$appimage
+  elif [ -L "$link" ] && is_appimage "$link"; then
+    update_path=$link
+  fi
+
+  if [ -n "$deb_version" ] && [ -n "$update_path" ]; then
+    say "Both the Debian package and an AppImage are installed."
+    printf 'Update which one? [deb/appimage] '
+    read -r update_kind || die "Choose an installation in a terminal"
+    case "$update_kind" in
+      deb | appimage) ;;
+      *) die "Enter deb or appimage" ;;
+    esac
+  elif [ -n "$deb_version" ]; then
+    update_kind=deb
+  fi
+
+  if [ "$update_kind" = deb ]; then
+    has apt || die "apt is required to update the Debian package"
+    update_path=""
+    installed=$deb_version
+  else
+    if [ -z "$update_path" ]; then
+      printf 'Path to your Lanius AppImage: '
+      IFS= read -r update_path || die "Enter the path to your AppImage in a terminal"
+      case "$update_path" in \~/*) update_path="$HOME/${update_path#\~/}" ;; esac
+    fi
+    is_appimage "$update_path" || die "AppImage not found: $update_path"
+    update_path=$(realpath -e -- "$update_path") || die "Cannot resolve the AppImage path"
+    managed_path=$(realpath -e -- "$appimage" 2>/dev/null || true)
+    installed=""
+    if [ "$update_path" = "$managed_path" ] && [ -s "$version_file" ]; then
+      installed=$(head -n 1 "$version_file")
+    fi
+  fi
+
+  [ "$channel" != nightly ] || return 0
+  case "$installed:${update_path##*/}" in
+    *-nightly*:*) channel=nightly ;;
+    [0-9]*:*) channel=stable ;;
+    *:Lanius-nightly-*.AppImage) channel=nightly ;;
+    *:Lanius_*_amd64.AppImage) channel=stable ;;
+    *)
+      printf 'Update from which channel? [stable/nightly] '
+      read -r channel || die "Choose an update channel in a terminal"
+      case "$channel" in
+        stable | nightly) ;;
+        *) die "Enter stable or nightly" ;;
+      esac
+      ;;
+  esac
+}
+
+update_linux() {
+  step "Looking up the latest $channel $update_kind release"
+  case "$update_kind" in
+    deb) extension=deb ;;
+    appimage) extension=AppImage ;;
+  esac
+  fetch "$release/SHA256SUMS" "$TMP/SHA256SUMS" || die "Could not download SHA256SUMS"
+  if [ "$channel" = nightly ]; then
+    name="Lanius-nightly-$PLATFORM.$extension"
+  else
+    name=$(awk -v ext="$extension" '
+      $2 ~ ("^\\*?Lanius_[0-9]+\\.[0-9]+\\.[0-9]+_amd64\\." ext "$") {
+        sub(/^\*/, "", $2); print $2; exit
+      }
+    ' "$TMP/SHA256SUMS")
+    [ -n "$name" ] || die "The stable release has no $update_kind package"
+    version=${name#Lanius_}
+    version=${version%_amd64.*}
+    release="https://github.com/$REPO/releases/download/v$version"
+    if [ "$force" = 0 ] && [ "$update_kind" = appimage ] && [ -n "$installed" ] &&
+      [ "$(version_cmp "$installed" "$version")" = gt ]; then
+      ok "Lanius $installed is already up to date"
+      return
+    fi
+  fi
+  expected=$(published_checksum "$name") || exit 1
+  if [ "$force" = 0 ] && [ "$update_kind" = appimage ] &&
+    [ "$(sha256_of "$update_path")" = "$expected" ]; then
+    ok "Lanius is already up to date"
+    return
+  fi
+
+  step "Downloading $name"
+  fetch_progress "$release/$name" "$TMP/$name" || die "Could not download $name"
+  verify_checksum "$TMP/$name" "$expected"
+  if [ "$update_kind" = deb ]; then
+    version=$(dpkg-deb -f "$TMP/$name" Version)
+    if [ "$force" = 0 ] && ! dpkg --compare-versions "$version" gt "$installed"; then
+      ok "Lanius $installed is already up to date"
+      return
+    fi
+    # Let apt's sandbox read the archive before it requests confirmation.
+    chmod a+x "$TMP"
+    chmod a+r "$TMP/$name"
+    set -- install
+    [ "$force" = 0 ] || set -- "$@" --reinstall
+    sudo apt "$@" "$TMP/$name"
+  else
+    if [ "$channel" = nightly ]; then
+      version=unknown-nightly
+    fi
+    chmod +x -- "$TMP/$name"
+    mv -fT -- "$TMP/$name" "$update_path"
+    if [ "$update_path" = "$managed_path" ]; then
+      printf '%s\n' "$version" >"$version_file"
+    fi
+    ok "Updated $update_path"
+  fi
 }
 
 has_libfuse2() {
@@ -518,6 +658,7 @@ main() {
     case "$arg" in
       --nightly) channel=nightly ;;
       --force) force=1 ;;
+      --update) action=update ;;
       --uninstall) action=uninstall ;;
       -h | --help)
         usage
@@ -543,19 +684,34 @@ main() {
     return 0
   fi
 
+  update_path=""
+  if [ "$action" = update ]; then
+    [ "$PLATFORM" = linux-x86_64 ] || die "This updater supports Linux x86-64"
+    linux_update_target
+  fi
+
   if [ "$channel" = nightly ]; then
     release="https://github.com/$REPO/releases/download/nightly"
   else
     release="https://github.com/$REPO/releases/latest/download"
   fi
 
-  TMP=$(mktemp -d 2>/dev/null || mktemp -d -t lanius)
+  if [ -n "$update_path" ]; then
+    TMP=$(mktemp -d -- "${update_path%/*}/.lanius-update.XXXXXX")
+  else
+    TMP=$(mktemp -d 2>/dev/null || mktemp -d -t lanius)
+  fi
   trap 'rm -rf "$TMP"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
   say "  ${DIM}$PLATFORM · $channel channel${RESET}"
   say ""
+
+  if [ "$action" = update ]; then
+    update_linux
+    return
+  fi
 
   case "$PLATFORM" in
     darwin-*) installed=$(mac_installed_version) ;;
@@ -574,7 +730,7 @@ main() {
   verb=Installing
   if [ -n "$installed" ]; then
     verb=Updating
-    if [ "$installed" = unknown ] || [ -z "$version" ]; then
+    if [ "${installed#unknown}" != "$installed" ] || [ -z "$version" ]; then
       say "${DIM}   Replacing the existing install${RESET}"
     else
       case "$(version_cmp "$installed" "$version")" in

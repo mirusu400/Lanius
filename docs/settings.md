@@ -294,10 +294,20 @@ where nothing should leave the machine.
 Signed builds can install themselves: **Install and restart** downloads the
 new bundle from the selected stable or nightly channel, verifies its signature,
 replaces the app and comes back up. Windows MSI and NSIS installs each receive
-their matching installer. Linux AppImage installs support this;
-`.deb` installs use the download link for upgrades. The
+their matching installer. On Linux, `.deb` installs and AppImages that cannot
+update in the app offer **Copy update command** for the installed channel.
+Close Lanius, run the command in a terminal, then reopen the app.
+
+```sh
+curl -fsSL https://lanius.app/update.sh | sh
+```
+
+The script detects the installed package and channel, verifies the download
+against the release's SHA-256 checksums, and upgrades the existing install.
+If you keep an AppImage in a custom location, the script may ask for its path.
+Use the download link to get a build from another channel. See the
 [README](https://github.com/mirusu400/Lanius#releasing-with-the-in-app-updater)
-describes the signing setup.
+for the signing setup.
 
 ## Lockdown Mode
 
