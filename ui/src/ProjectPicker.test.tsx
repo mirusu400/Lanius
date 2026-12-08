@@ -71,6 +71,7 @@ it('lets a user change a busy API/MCP port before opening a project', async () =
   const user = userEvent.setup();
   render(<ProjectPicker onOpen={onOpen} />);
 
+  await user.click(screen.getByText(t('startup.advanced')));
   const field = screen.getByLabelText(t('mcp.port'));
   expect((field as HTMLInputElement).value).toBe('12954');
   await user.clear(field);
@@ -365,7 +366,7 @@ describe('managing saved projects', () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('open_directory', { path: '/home/.lanius/projects/a1' }));
   });
 
-  it('does not label every button as starting while a setting is saved', async () => {
+  it('saves global Lockdown from Advanced without showing project startup progress', async () => {
     shell();
     let finish: (value: unknown) => void = () => {};
     const invoke = vi.mocked((window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke);
@@ -376,11 +377,21 @@ describe('managing saved projects', () => {
     const user = userEvent.setup();
     render(<ProjectPicker onOpen={vi.fn()} />);
     await screen.findByText('Alpha');
-    await user.click(screen.getByRole('checkbox', { name: t('lockdown.global') }));
+    const advanced = screen.getByText(t('startup.advanced'));
+    const details = advanced.closest('details')!;
+    expect(details.open).toBe(false);
+    await user.click(advanced);
+    expect(details.open).toBe(true);
+    const lockdown = within(details).getByRole('checkbox', { name: t('lockdown.global') });
+    await user.click(lockdown);
 
     expect(screen.queryByText(t('startup.starting'))).toBeNull();
     expect(screen.getAllByRole('button', { name: t('startup.open') })).toHaveLength(2);
     finish({ enabled: true, forced: false });
+    await within(advanced).findByText(t('lockdown.active'));
+    await user.click(advanced);
+    expect(details.open).toBe(false);
+    expect(within(advanced).getByText(t('lockdown.active'))).toBeTruthy();
   });
 
   it('keeps the MCP / API port under Advanced, explained as not the proxy port', async () => {

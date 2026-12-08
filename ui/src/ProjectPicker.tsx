@@ -386,70 +386,43 @@ export function ProjectPicker({ onOpen }: { onOpen: (project: Project) => void }
           </div>}
         </div>}
 
-        <label className="project-picker-lockdown lockdown-label">
-          <input
-            type="checkbox"
-            checked={lockdownGlobal?.enabled ?? false}
-            disabled={busy || lockdownGlobal === null || lockdownGlobal.forced}
-            onChange={(event) => void toggleGlobalLockdown(event.target.checked)}
-          />{' '}
-          {t('lockdown.global')}
-        </label>
-        <p className="muted">{lockdownGlobal?.forced ? t('lockdown.forced') : t('lockdown.globalHelp')}</p>
-
-        <div className="project-picker-doctor">
-          <button type="button" disabled={busy} aria-expanded={doctorOpen} onClick={() => setDoctorOpen((open) => !open)}>
-            {t('startup.doctor')}
-          </button>
-          <span className="muted">{t('startup.doctorHelp')}</span>
-        </div>
-        {doctorOpen && <StartupDoctor key={doctorRun} />}
-
-        {!loading && projects.length > 0 && <section className="project-picker-existing">
-          <h2>{t('startup.existingTitle')}</h2>
-          <ul>
-            {(showAllProjects ? projects : projects.slice(0, 3)).map((project) => (
-              <li key={project.id}
-                onContextMenu={project.id === 'legacy' ? undefined : (event) => projectMenu.open(event, project)}>
-                <div>
-                  <strong>{project.id === 'legacy' ? t('startup.legacyName') : project.name}</strong>
-                  <span className="muted mono" title={project.dbPath}>{project.dbPath}</span>
-                  {project.lastOpened > 0 && <span className="muted">
-                    {t('startup.lastOpened', { when: new Date(project.lastOpened * 1000).toLocaleString() })}
-                  </span>}
-                </div>
-                <div className="project-picker-row-actions">
-                  <button disabled={busy} onClick={() => void open(project)}>
-                    {opening ? t('startup.starting') : t('startup.open')}
-                  </button>
-                  {project.id !== 'legacy' && <button
-                    type="button"
-                    className="project-picker-more"
-                    aria-label={t('startup.projectActions', { name: project.name })}
-                    aria-haspopup="menu"
-                    onClick={(event) => projectMenu.open(event, project)}
-                  >⋯</button>}
-                </div>
-              </li>
-            ))}
-          </ul>
-          {projects.length > 3 && <button type="button" className="project-picker-show-all"
-            aria-expanded={showAllProjects}
-            onClick={() => setShowAllProjects((current) => !current)}>
-            {showAllProjects
-              ? t('startup.showRecentProjects')
-              : t('startup.showAllProjects', { count: String(projects.length) })}
-          </button>}
-        </section>}
-
-        <div className="project-picker-grid">
-          <section className="project-picker-card">
-            <h2>{t('startup.tempTitle')}</h2>
-            <p className="muted">{t('startup.tempHelp')}</p>
-            <button disabled={busy} onClick={() => void start(startTempProject)}>
-              {opening ? t('startup.starting') : t('startup.tempStart')}
-            </button>
-          </section>
+        <div className="project-picker-options">
+          {!loading && projects.length > 0 && <section className="project-picker-existing">
+            <h2>{t('startup.existingTitle')}</h2>
+            <ul>
+              {(showAllProjects ? projects : projects.slice(0, 3)).map((project) => (
+                <li key={project.id}
+                  onContextMenu={project.id === 'legacy' ? undefined : (event) => projectMenu.open(event, project)}>
+                  <div className="project-picker-row-info">
+                    <strong>{project.id === 'legacy' ? t('startup.legacyName') : project.name}</strong>
+                    <span className="muted mono" title={project.dbPath}>{project.dbPath}</span>
+                    {project.lastOpened > 0 && <span className="muted">
+                      {t('startup.lastOpened', { when: new Date(project.lastOpened * 1000).toLocaleString() })}
+                    </span>}
+                  </div>
+                  <div className="project-picker-row-actions">
+                    <button disabled={busy} onClick={() => void open(project)}>
+                      {opening ? t('startup.starting') : t('startup.open')}
+                    </button>
+                    {project.id !== 'legacy' && <button
+                      type="button"
+                      className="project-picker-more"
+                      aria-label={t('startup.projectActions', { name: project.name })}
+                      aria-haspopup="menu"
+                      onClick={(event) => projectMenu.open(event, project)}
+                    >⋯</button>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {projects.length > 3 && <button type="button" className="project-picker-show-all"
+              aria-expanded={showAllProjects}
+              onClick={() => setShowAllProjects((current) => !current)}>
+              {showAllProjects
+                ? t('startup.showRecentProjects')
+                : t('startup.showAllProjects', { count: String(projects.length) })}
+            </button>}
+          </section>}
 
           <form
             className="project-picker-card"
@@ -481,10 +454,18 @@ export function ProjectPicker({ onOpen }: { onOpen: (project: Project) => void }
               </button>}
             </div>
             {location && <p className="muted project-picker-location-help">{t('startup.locationHelp')}</p>}
-            <button type="submit" disabled={busy || !name.trim()}>
+            <button className="primary" type="submit" disabled={busy || !name.trim()}>
               {opening ? t('startup.starting') : t('startup.createStart')}
             </button>
           </form>
+
+          <section className="project-picker-card">
+            <h2>{t('startup.tempTitle')}</h2>
+            <p className="muted">{t('startup.tempHelp')}</p>
+            <button disabled={busy} onClick={() => void start(startTempProject)}>
+              {opening ? t('startup.starting') : t('startup.tempStart')}
+            </button>
+          </section>
         </div>
 
         <section className="project-picker-import">
@@ -508,10 +489,23 @@ export function ProjectPicker({ onOpen }: { onOpen: (project: Project) => void }
           </label>
         </section>
 
-
-
         <details className="project-picker-advanced">
-          <summary>{t('startup.advanced')}</summary>
+          <summary>
+            {t('startup.advanced')}
+            {lockdownGlobal?.enabled && <span className="project-picker-lockdown-status">
+              {t('lockdown.active')}
+            </span>}
+          </summary>
+          <label className="project-picker-lockdown lockdown-label">
+            <input
+              type="checkbox"
+              checked={lockdownGlobal?.enabled ?? false}
+              disabled={busy || lockdownGlobal === null || lockdownGlobal.forced}
+              onChange={(event) => void toggleGlobalLockdown(event.target.checked)}
+            />{' '}
+            {t('lockdown.global')}
+          </label>
+          <p className="muted">{lockdownGlobal?.forced ? t('lockdown.forced') : t('lockdown.globalHelp')}</p>
           <p className="muted">{t('startup.portNotProxy')}</p>
           <div className="project-picker-port">
             <label htmlFor="startup-api-port">{t('mcp.port')}</label>
@@ -530,6 +524,15 @@ export function ProjectPicker({ onOpen }: { onOpen: (project: Project) => void }
             <span className="muted">{portNote ? t('startup.portApplied') : t('startup.portHelp')}</span>
           </div>
         </details>
+
+        <div className="project-picker-doctor">
+          <button type="button" disabled={busy} aria-expanded={doctorOpen}
+            onClick={doctorOpen ? () => setDoctorOpen(false) : runDoctor}>
+            {t('startup.doctor')}
+          </button>
+          <span className="muted">{t('startup.doctorHelp')}</span>
+        </div>
+        {doctorOpen && <StartupDoctor key={doctorRun} />}
       </div>
     </div>
   );
