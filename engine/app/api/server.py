@@ -2058,9 +2058,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if result is None:
             raise HTTPException(status_code=404, detail="flow not found")
-        chunk, total, headers, omitted = result
-        if chunk is None or omitted:
+        stored, total, headers, omitted = result
+        if stored is None or omitted:
             raise HTTPException(status_code=404, detail="body not stored")
+        chunk: bytes = stored
         encoding_name = content_encoding(headers)
         if encoding_name and auto_decompress_enabled(store):
             # ``offset`` counts decoded bytes here, and ``total_bytes`` stays
