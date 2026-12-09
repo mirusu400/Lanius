@@ -191,11 +191,11 @@ export function HighlightedBody({
   wrap?: boolean;
   onMatchCount?: (count: number) => void;
 }) {
+  const language = bodyLanguage(headers, text, fallbackMime, responsePath);
   if (text.length >= LARGE_TEXT_THRESHOLD) return <Suspense fallback={<LoadingPane />}>
-    <LargeTextView text={text} className={`body mono syntax-code${className ? ` ${className}` : ''}`}
+    <LargeTextView text={text} className={`body mono syntax-code${className ? ` ${className}` : ''}`} language={language}
       query={query} activeIndex={activeIndex} offset={offset} showLineEndings={showLineEndings} wrap={wrap} onMatchCount={onMatchCount} />
   </Suspense>;
-  const language = bodyLanguage(headers, text, fallbackMime, responsePath);
   return <pre {...selectableTextProps} className={`body mono syntax-code code-wrap-${wrap ? 'on' : 'off'}${className ? ` ${className}` : ''}`}><code>
     <SyntaxFragment text={text} language={language} query={query} activeIndex={activeIndex} offset={offset} showLineEndings={showLineEndings} />
   </code></pre>;
@@ -213,11 +213,24 @@ export function HighlightedMessage(props: {
   showLineEndings?: boolean;
   wrap?: boolean;
   highlightPattern?: RegExp;
+  /** Reported by the large viewer only, which counts in a worker. */
+  onMatchCount?: (count: number) => void;
 }) {
-  if (props.text.length >= LARGE_TEXT_THRESHOLD) return <Suspense fallback={<LoadingPane />}>
-    <LargeTextView {...props} className={`${props.className} syntax-code`} />
+  if (props.text.length >= LARGE_TEXT_THRESHOLD) return <LargeHighlightedMessage {...props} />;
+  const { onMatchCount: _largeOnly, ...small } = props;
+  return <SmallHighlightedMessage {...small} />;
+}
+
+function LargeHighlightedMessage({ headers, fallbackMime, responsePath, http = true, ...props }: Parameters<typeof HighlightedMessage>[0]) {
+  const { text } = props;
+  const { language, bodyStart } = useMemo(() => {
+    const { head, separator, body } = splitMessage(text);
+    if (!http || !separator) return { language: null, bodyStart: 0 };
+    return { language: bodyLanguage(headers, body, fallbackMime, responsePath), bodyStart: head.length + separator.length };
+  }, [text, http, headers, fallbackMime, responsePath]);
+  return <Suspense fallback={<LoadingPane />}>
+    <LargeTextView {...props} className={`${props.className} syntax-code`} language={language} bodyStart={bodyStart} />
   </Suspense>;
-  return <SmallHighlightedMessage {...props} />;
 }
 
 function SmallHighlightedMessage({

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorSelection, EditorState, Text } from '@codemirror/state';
 import { documentSelection, registerTextDocument, selectedText, selectAllTextDocument } from './textDocument';
 import { prepareTextDocument } from './textDocumentModel';
-import { runTextDocumentTask } from './textDocumentTask';
+import { disposeTextDocumentWorker, runTextDocumentTask } from './textDocumentTask';
 
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
@@ -60,5 +60,31 @@ describe('virtual HTTP documents', () => {
     await rejected;
     expect(terminate).toHaveBeenCalledOnce();
     expect(postMessage).toHaveBeenCalledOnce();
+  });
+
+  it('runs tasks one at a time on a single reused worker and drops cancelled queued work', async () => {
+    disposeTextDocumentWorker();
+    const workers: { onmessage: ((event: MessageEvent) => void) | null; posted: unknown[] }[] = [];
+    vi.stubGlobal('Worker', class {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      posted: unknown[] = [];
+      terminate = vi.fn();
+      constructor() { workers.push(this); }
+      postMessage(task: { kind: 'document'; text: string }) {
+        this.posted.push(task.text);
+        queueMicrotask(() => this.onmessage?.({ data: prepareTextDocument(task) } as MessageEvent));
+      }
+    });
+    const cancelled = new AbortController();
+    const first = runTextDocumentTask({ kind: 'document', text: 'a\nb' }, new AbortController().signal);
+    const dropped = runTextDocumentTask({ kind: 'document', text: 'dropped' }, cancelled.signal);
+    const third = runTextDocumentTask({ kind: 'search', text: 'xax', query: 'a' }, new AbortController().signal);
+    cancelled.abort();
+    await expect(dropped).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await first).toEqual({ lines: ['a', 'b'] });
+    expect(await third).toEqual({ starts: Uint32Array.of(1) });
+    expect(workers).toHaveLength(1);
+    expect(workers[0].posted).toEqual(['a\nb', 'xax']);
+    disposeTextDocumentWorker();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Compartment, EditorState } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { defaultKeymap, selectAll } from '@codemirror/commands';
@@ -9,6 +9,8 @@ import { LoadingPane } from './Spinner';
 import { DOCUMENT_SELECTION_EVENT, registerTextDocument } from './textDocument';
 import { runTextDocumentTask } from './textDocumentTask';
 import { prepareCachedTextDocument } from './preparedTextDocument';
+import { largeTextSyntax } from './largeTextSyntax';
+import type { SyntaxLanguage } from './syntaxLanguage';
 
 class LineEnding extends WidgetType {
   label: string;
@@ -58,17 +60,27 @@ function decorations(starts: Uint32Array, queryLength: number, active: number | 
   }, { decorations: value => value.decorations });
 }
 
-export default function LargeTextView({ text, className, query = '', activeIndex = null, offset = 0, showLineEndings = false, wrap = true, onMatchCount, highlightPattern }: {
+export default function LargeTextView({ text, className, query = '', activeIndex = null, offset = 0, showLineEndings = false, wrap = true, onMatchCount, highlightPattern, language = null, bodyStart = 0 }: {
   text: string; className: string; query?: string; activeIndex?: number | null; offset?: number;
   showLineEndings?: boolean; wrap?: boolean; onMatchCount?: (count: number) => void;
   highlightPattern?: RegExp;
+  /** Grammar for the body; `bodyStart` skips the head of a raw message. */
+  language?: SyntaxLanguage | null; bodyStart?: number;
 }) {
   const t = useT();
   const mount = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const wrapConfig = useRef(new Compartment());
   const marksConfig = useRef(new Compartment());
+  const syntaxConfig = useRef(new Compartment());
   const initialWrap = useRef(wrap);
+  // Independent of the body, so appending a chunk keeps the parse.
+  const head = text.slice(0, bodyStart);
+  const syntax = useMemo(() => largeTextSyntax(head, language), [head, language]);
+  /** The text in the editor, and how to tear the editor down. */
+  const shown = useRef<{ text: string; t: typeof t } | null>(null);
+  const teardown = useRef<(() => void) | null>(null);
+  const initialSyntax = useRef(syntax);
   const [readyText, setReadyText] = useState<string | null>(null);
   const [error, setError] = useState<{ text: string; message: string } | null>(null);
   const [found, setFound] = useState<{ text: string; query: string; starts: Uint32Array } | null>(null);
@@ -80,8 +92,24 @@ export default function LargeTextView({ text, className, query = '', activeIndex
   }, [text, highlightPattern]);
 
   useEffect(() => { initialWrap.current = wrap; }, [wrap]);
+  useEffect(() => { initialSyntax.current = syntax; }, [syntax]);
 
-  useEffect(() => {
+  useEffect(() => () => { teardown.current?.(); teardown.current = null; }, []);
+
+  // Before paint, so an appended chunk never flashes the loading state.
+  useLayoutEffect(() => {
+    const current = editor.current;
+    const previous = shown.current;
+    if (current && previous && previous.t === t && previous.text !== text && text.startsWith(previous.text)) {
+      // "Load more" appends a chunk. Extending the document keeps the scroll
+      // position, selection and syntax tree instead of rebuilding them all.
+      current.dispatch({ changes: { from: current.state.doc.length, insert: text.slice(previous.text.length) } });
+      shown.current = { text, t };
+      setReadyText(text);
+      return;
+    }
+    if (current && previous?.text === text && previous.t === t) return;
+    teardown.current?.();
     const controller = new AbortController();
     let view: EditorView | undefined;
     let unregister: (() => void) | undefined;
@@ -98,15 +126,20 @@ export default function LargeTextView({ text, className, query = '', activeIndex
             EditorView.theme({ '&': { fontSize: 'inherit', height: '100%' }, '.cm-scroller': { fontFamily: 'inherit', lineHeight: '1.5', overflow: 'auto' }, '.cm-content': { padding: '8px', caretColor: 'transparent' }, '.cm-line': { padding: '0' }, '&.cm-focused': { outline: 'none' }, '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--accent-dim)' } }),
             keymap.of([{ key: 'Ctrl-a', run: selectAll }, { key: 'Meta-a', run: selectAll }, ...defaultKeymap]), drawSelection(),
             wrapConfig.current.of(initialWrap.current ? EditorView.lineWrapping : []), marksConfig.current.of([]),
+            syntaxConfig.current.of(initialSyntax.current),
             EditorView.updateListener.of(update => {
               if (update.selectionSet) document.dispatchEvent(new Event(DOCUMENT_SELECTION_EVENT));
             }),
           ] }),
         });
         editor.current = view;
+        shown.current = { text, t };
+        // CR stays inside lines and LF is the only separator, so a document
+        // slice is exactly the captured text, including after appends.
+        const slice = (from: number, to: number) => view!.state.sliceDoc(from, to);
         unregister = registerTextDocument(view.dom, () => {
           const { from, to } = view!.state.selection.main;
-          return { text: text.slice(from, to), start: from, end: to };
+          return { text: slice(from, to), start: from, end: to };
         }, () => { view!.focus(); selectAll(view!); });
         // Native and application-menu Copy both use document offsets. The
         // DOM may contain gaps, and must never be the clipboard source.
@@ -114,15 +147,18 @@ export default function LargeTextView({ text, className, query = '', activeIndex
           const { from, to } = view!.state.selection.main;
           if (from === to) return;
           event.preventDefault();
-          if (event.clipboardData) event.clipboardData.setData('text/plain', text.slice(from, to));
-          else copyTextToClipboard(text.slice(from, to));
+          if (event.clipboardData) event.clipboardData.setData('text/plain', slice(from, to));
+          else copyTextToClipboard(slice(from, to));
         }, true);
-        view.requestMeasure({ read: () => null, write: () => { if (!controller.signal.aborted) setReadyText(text); } });
+        view.requestMeasure({ read: () => null, write: () => { if (!controller.signal.aborted) setReadyText(shown.current?.text ?? null); } });
       }).catch(cause => {
         if (!controller.signal.aborted) setError({ text, message: String(cause) });
       });
     });
-    return () => { controller.abort(); cancelAnimationFrame(frame); unregister?.(); view?.destroy(); editor.current = null; };
+    teardown.current = () => {
+      controller.abort(); cancelAnimationFrame(frame); unregister?.(); view?.destroy();
+      editor.current = null; shown.current = null;
+    };
   }, [text, t]);
 
   useEffect(() => {
@@ -138,6 +174,11 @@ export default function LargeTextView({ text, className, query = '', activeIndex
     if (!ready || !editor.current) return;
     editor.current.dispatch({ effects: wrapConfig.current.reconfigure(wrap ? EditorView.lineWrapping : []) });
   }, [ready, wrap]);
+
+  useEffect(() => {
+    if (!ready || !editor.current) return;
+    editor.current.dispatch({ effects: syntaxConfig.current.reconfigure(syntax) });
+  }, [ready, syntax]);
 
   useEffect(() => {
     const view = editor.current;

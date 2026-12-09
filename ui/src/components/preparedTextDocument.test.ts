@@ -3,9 +3,12 @@ import { EditorState, Text } from '@codemirror/state';
 import { prepareCachedTextDocument } from './preparedTextDocument';
 import { TextDocumentCache, textDocumentCache } from './textDocumentCache';
 import { prepareTextDocument, type TextDocumentResult, type TextDocumentTask } from './textDocumentModel';
+import { disposeTextDocumentWorker } from './textDocumentTask';
 
 const SOURCE = 'HTTP/1.1 200 OK\r\n\r\n한글😀e\u0301\r' + 'x'.repeat(1024 * 1024) + '\nTAIL';
 let workers: WorkerDouble[];
+// Each preparation is one task posted to the shared worker.
+const preparations = () => workers.reduce((sum, worker) => sum + worker.postMessage.mock.calls.length, 0);
 
 class WorkerDouble {
   onmessage: ((event: MessageEvent<TextDocumentResult>) => void) | null = null;
@@ -17,6 +20,7 @@ class WorkerDouble {
 }
 
 beforeEach(() => {
+  disposeTextDocumentWorker();
   workers = [];
   textDocumentCache.clear();
   textDocumentCache.setLimitMiB(32);
@@ -29,7 +33,7 @@ describe('prepared document reuse', () => {
     const first = await prepareCachedTextDocument(SOURCE, new AbortController().signal);
     const second = await prepareCachedTextDocument(SOURCE, new AbortController().signal);
     expect(second).toBe(first);
-    expect(workers).toHaveLength(1);
+    expect(preparations()).toBe(1);
     const state = EditorState.create({ doc: second, extensions: [EditorState.lineSeparator.of('\n')] });
     expect(state.sliceDoc(0, state.doc.length)).toBe(SOURCE);
   });
@@ -40,7 +44,9 @@ describe('prepared document reuse', () => {
     const second = await prepareCachedTextDocument(changed, new AbortController().signal);
     expect(second).not.toBe(first);
     expect(second.sliceString(second.length - 4)).toBe('EDIT');
-    expect(workers).toHaveLength(2);
+    expect(preparations()).toBe(2);
+    // One worker serves consecutive preparations.
+    expect(workers).toHaveLength(1);
   });
 
   it('does not repopulate a cleared project cache from an in-flight preparation', async () => {
@@ -49,7 +55,7 @@ describe('prepared document reuse', () => {
     await first;
     expect(textDocumentCache.get(SOURCE)).toBeUndefined();
     await prepareCachedTextDocument(SOURCE, new AbortController().signal);
-    expect(workers).toHaveLength(2);
+    expect(preparations()).toBe(2);
   });
 
   it('does not cache cancelled work or return a cache hit to an aborted caller', async () => {
@@ -61,7 +67,9 @@ describe('prepared document reuse', () => {
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     await prepareCachedTextDocument(SOURCE, new AbortController().signal);
     await expect(prepareCachedTextDocument(SOURCE, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    // The cancelled worker was discarded, so the retry started another.
     expect(workers).toHaveLength(2);
+    expect(preparations()).toBe(2);
   });
 });
 

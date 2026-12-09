@@ -19,10 +19,11 @@ import { useCodegenMenu } from './useCodegenMenu';
 import { usePluginActions } from './usePluginActions';
 import { rawRequest, rawRequestVariant, rawResponse } from './rawHttp';
 import {
-  canReformat,
   formatBody,
+  prettify,
   type BodyView,
 } from './bodyFormat';
+import { LARGE_TEXT_THRESHOLD } from './textDocumentModel';
 import { useT } from '../i18n';
 import type { Translator } from '../i18n';
 import { ResponsePreview } from './ResponsePreview';
@@ -223,14 +224,31 @@ function Half({
   const inputRef = useRef<HTMLInputElement>(null);
   const query = findOpen ? findQuery : searchQuery;
   const pluginView = findPluginView(pluginViews, view);
-  const formatted = useMemo(() => view === 'parsed' ? formatBody(body, bodyView) : '', [body, bodyView, view]);
+  // One JSON parse answers both how to lay the body out and whether
+  // offering to do so would change anything.
+  const prettyBody = useMemo(() => view === 'parsed' ? prettify(body) : body, [body, view]);
+  const formatted = useMemo(() => view !== 'parsed' ? ''
+    : bodyView === 'pretty' ? prettyBody : formatBody(body, bodyView), [body, bodyView, view, prettyBody]);
   const formattedBody = formatted || t('common.empty');
-  const reformattable = useMemo(() => view === 'parsed' && canReformat(body), [body, view]);
-  const headerMatches = view === 'parsed'
+  const reformattable = view === 'parsed' && prettyBody !== body;
+  const headerMatches = useMemo(() => view === 'parsed'
     ? (headers || []).reduce((count, [name, value]) => count + matchCount(name, query) + matchCount(value, query), 0)
-    : 0;
-  const matches = !query ? 0 : view === 'parsed' ? headerMatches + matchCount(formattedBody, query)
-    : view === 'raw' ? matchCount(raw || t('common.empty'), query)
+    : 0, [view, headers, query]);
+  // A large text view counts its own matches in a worker; counting them
+  // here as well would scan the whole body on the main thread every render.
+  const codeText = view === 'parsed' ? formattedBody : view === 'raw' ? raw || t('common.empty') : null;
+  const largeCode = codeText !== null && codeText.length >= LARGE_TEXT_THRESHOLD;
+  const [largeMatches, setLargeMatches] = useState<{ text: string; query: string; count: number } | null>(null);
+  const onLargeMatchCount = useCallback((count: number) => {
+    if (codeText !== null) setLargeMatches({ text: codeText, query, count });
+  }, [codeText, query]);
+  const codeMatches = useMemo(() => {
+    if (!query || codeText === null) return 0;
+    if (!largeCode) return matchCount(codeText, query);
+    return largeMatches?.text === codeText && largeMatches.query === query ? largeMatches.count : 0;
+  }, [query, codeText, largeCode, largeMatches]);
+  const matches = !query ? 0 : view === 'parsed' ? headerMatches + codeMatches
+    : view === 'raw' ? codeMatches
       : view === 'hex' ? hexMatches
         : pluginView ? matchCount(pluginText, query)
           : previewMatches;
@@ -418,6 +436,7 @@ function Half({
               offset={headerMatches}
               showLineEndings={showLineEndings}
               wrap={wrap}
+              onMatchCount={largeCode ? onLargeMatchCount : undefined}
             />}
           </>
         )}
@@ -433,6 +452,7 @@ function Half({
             activeIndex={selectedIndex}
             showLineEndings={showLineEndings}
             wrap={wrap}
+            onMatchCount={largeCode ? onLargeMatchCount : undefined}
           />
         )}
         {view === 'hex' && (
@@ -639,6 +659,14 @@ export function FlowDetailView({ flow, searchQuery = '', onSentToReplay, splitSt
     'request.export': () => exportFlow(flow),
   }, Boolean(flow));
 
+  // Raw text joins the head and a possibly large body; rebuild it only
+  // when the exchange changes, not on every render of the pane.
+  const rawRequestText = useMemo(() => flow && flow.type !== 'tcp' ? rawRequest(flow, detail) : '', [flow, detail]);
+  const rawResponseText = useMemo(() => !flow ? ''
+    : flow.type === 'tcp' ? (detail?.response_body ?? '') : rawResponse(flow, detail), [flow, detail]);
+  const shownVariant = detail?.request_variants?.[requestStage] ?? null;
+  const rawVariantText = useMemo(() => shownVariant ? rawRequestVariant(shownVariant) : '', [shownVariant]);
+
   if (!flow) {
     return (
       <div className="flow-detail empty-detail">
@@ -776,8 +804,8 @@ export function FlowDetailView({ flow, searchQuery = '', onSentToReplay, splitSt
         isTcp
           ? (detail?.request_body ?? '')
           : selectedVariant
-            ? rawRequestVariant(selectedVariant)
-            : rawRequest(flow, detail)
+            ? rawVariantText
+            : rawRequestText
       }
       headers={selectedVariant?.headers ?? detail?.request_headers ?? null}
       charset={selectedVariant?.charset ?? detail?.request_charset}
@@ -827,7 +855,7 @@ export function FlowDetailView({ flow, searchQuery = '', onSentToReplay, splitSt
       loadingMore={loadingMore === 'response'}
       loading={detailLoading}
       onLoadMore={() => loadMoreBody('response')}
-      raw={isTcp ? (detail?.response_body ?? '') : rawResponse(flow, detail)}
+      raw={rawResponseText}
       charset={detail?.response_charset}
       charsetOverride={responseCharsetOverride}
       onCharsetOverride={(value) => setCharsetOverride('response', value)}
@@ -932,7 +960,7 @@ export function FlowDetailView({ flow, searchQuery = '', onSentToReplay, splitSt
         second={
           <InspectorPanel
             selection={selection}
-            request={isTcp ? '' : rawRequest(flow, detail)}
+            request={rawRequestText}
             onEditInReplay={isTcp ? undefined : () => sendRequest(flow, openInReplay)}
           />
         }

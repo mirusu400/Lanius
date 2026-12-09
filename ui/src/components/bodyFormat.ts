@@ -31,36 +31,36 @@ const INDENT = 2;
  * JSON as text/plain, and plenty of things labelled JSON are not.
  */
 export function isFormattable(body: string): boolean {
-  const trimmed = body.trim();
   // A bare number or string is valid JSON but has nothing to lay out,
   // and reformatting it would only strip whitespace for no gain.
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false;
+  return parsedJson(body) !== undefined;
+}
+
+/** The parsed JSON value of a formattable body, or undefined.
+ *
+ * Bodies can be large, so callers that need both the answer and the
+ * value parse once here instead of asking isFormattable first.
+ */
+function parsedJson(body: string): { value: unknown } | undefined {
+  const trimmed = body.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined;
   try {
-    JSON.parse(trimmed);
-    return true;
+    return { value: JSON.parse(trimmed) };
   } catch {
-    return false;
+    return undefined;
   }
 }
 
 /** The body laid out over several lines, if it can be. */
 export function prettify(body: string): string {
-  if (!isFormattable(body)) return body;
-  try {
-    return JSON.stringify(JSON.parse(body), null, INDENT);
-  } catch {
-    return body;
-  }
+  const parsed = parsedJson(body);
+  return parsed ? JSON.stringify(parsed.value, null, INDENT) : body;
 }
 
 /** The body on one line, the way it went over the wire. */
 export function minify(body: string): string {
-  if (!isFormattable(body)) return body;
-  try {
-    return JSON.stringify(JSON.parse(body));
-  } catch {
-    return body;
-  }
+  const parsed = parsedJson(body);
+  return parsed ? JSON.stringify(parsed.value) : body;
 }
 
 /** The body as the chosen view shows it. */
@@ -78,7 +78,8 @@ export function formatBody(body: string, view: BodyView): string {
  * nothing.
  */
 export function canReformat(body: string): boolean {
-  return isFormattable(body) && prettify(body) !== body;
+  // prettify() returns the body itself when it cannot be laid out.
+  return prettify(body) !== body;
 }
 
 /** Split raw HTTP text into its head and its body.

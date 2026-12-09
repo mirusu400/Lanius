@@ -7,8 +7,8 @@ import { bodyLanguage } from './syntaxLanguage';
 
 // Viewport layout/clipboard needs a real browser. This unit test checks
 // that routing passes the complete source through unchanged.
-vi.mock('./LargeTextView', () => ({ default: ({ text, className }: { text: string; className: string }) =>
-  <div className={className} data-testid="large-text">{text}</div> }));
+vi.mock('./LargeTextView', () => ({ default: ({ text, className, language, bodyStart }: { text: string; className: string; language?: string | null; bodyStart?: number }) =>
+  <div className={className} data-testid="large-text" data-language={language ?? ''} data-body-start={bodyStart ?? 0}>{text}</div> }));
 
 afterEach(cleanup);
 
@@ -49,8 +49,18 @@ it('routes oversized HTTP messages to the asynchronous viewer without truncating
     headers={[["Content-Type", "application/javascript"]]}
     className="raw-view"
   />);
-  expect((await screen.findByTestId('large-text')).textContent).toBe(source);
+  const view = await screen.findByTestId('large-text');
+  expect(view.textContent).toBe(source);
   expect(container.querySelectorAll('.hljs-string')).toHaveLength(0);
+  // The asynchronous viewer colours only the body, after the head.
+  expect(view.dataset.language).toBe('javascript');
+  expect(source.slice(Number(view.dataset.bodyStart))).toBe(body);
+});
+
+it('gives oversized bodies a grammar from the response path', async () => {
+  const body = `var x = 1;\n${'// filler\n'.repeat(8 * 1024)}`;
+  renderWithI18n(<HighlightedBody text={body} headers={[["Content-Type", "text/plain"]]} responsePath="/js/app.js" />);
+  expect((await screen.findByTestId('large-text')).dataset.language).toBe('javascript');
 });
 
 it.each([
