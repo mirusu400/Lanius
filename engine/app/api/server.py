@@ -73,7 +73,9 @@ from ..content_encoding import (
     AUTO_DECOMPRESS_SETTING,
     auto_decompress_enabled,
     content_encoding,
+    decode_content_prefix,
 )
+from ..decoded_body_cache import DecodedBodyCache
 from ..egress_ip import EgressIpConfig, EgressIpMonitor, EgressPinConflict
 from ..media_storage import MEDIA_BODY_LIMIT_SETTING, MAX_MEDIA_BODY_LIMIT_MB
 from ..ui_bridge import MAX_CAPTURE_BYTES
@@ -105,6 +107,11 @@ LOCAL_TRUST_SETTINGS = (
 # bytes remain in SQLite and can be fetched in explicit chunks below.
 FLOW_BODY_PREVIEW_BYTES = 256 * 1024
 MAX_FLOW_BODY_CHUNK_BYTES = 256 * 1024
+# Later chunks of a compressed body are cut from one cached decoded copy.  Bound
+# the stored input decoded for that, the decoded copy, and the whole cache.
+MAX_DECODED_CHUNK_SOURCE_BYTES = 32 * 1024 * 1024
+MAX_DECODED_CHUNK_END_BYTES = 64 * 1024 * 1024
+DECODED_BODY_CACHE_BYTES = 64 * 1024 * 1024
 # Loading a bigger request into a textarea is itself a UI denial of service.
 # Never truncate it silently: reject the editable transfer instead.
 MAX_REPLAY_EDITOR_REQUEST_BYTES = 16 * 1024 * 1024
@@ -1833,10 +1840,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         data["request_variants_truncated"] = body_info["request_variants_truncated"]
         for side in ("request", "response"):
             encoded = bool(data.get(f"{side}_content_encoding")) and auto_decompress
-            # Later raw chunks can be appended only to raw text: a window from
-            # the middle of a compressed stream cannot be decoded by itself.
+            # A window from the middle of a compressed stream cannot be
+            # decoded by itself; the chunk endpoint decodes again from the
+            # start, which needs the whole stored body within its budget.
             data[f"{side}_body_chunkable"] = bool(
-                data[f"{side}_body_truncated"] and not encoded
+                data[f"{side}_body_truncated"]
+                and (
+                    not encoded
+                    or (
+                        data.get(f"{side}_body_decoded")
+                        and body_info[f"{side}_body_captured_size"]
+                        <= MAX_DECODED_CHUNK_SOURCE_BYTES
+                    )
+                )
             )
             # Never render a truncated window of undecodable compressed bytes.
             if (
@@ -1991,6 +2007,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"Content-Length": str(total)},
         )
 
+    decoded_bodies = DecodedBodyCache(DECODED_BODY_CACHE_BYTES)
+
+    def _decoded_body_window(
+        flow_id: str, side: str, coding: str, total: int, offset: int, limit: int
+    ) -> tuple[bytes, bool]:
+        if total > MAX_DECODED_CHUNK_SOURCE_BYTES:
+            raise HTTPException(
+                status_code=409,
+                detail="compressed body is too large to load in decoded chunks",
+            )
+
+        def decode() -> bytes:
+            result = store.get_body_chunk(flow_id, side, offset=0, limit=total)
+            if result is None or result[0] is None or result[3]:
+                raise HTTPException(status_code=404, detail="body not stored")
+            try:
+                # One byte past the budget says whether the body continues.
+                decoded, _ = decode_content_prefix(
+                    result[0], coding, MAX_DECODED_CHUNK_END_BYTES + 1,
+                    input_complete=True,
+                )
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return decoded
+
+        # The stored size is in the key, so a rewritten body is decoded anew.
+        decoded = decoded_bodies.get((flow_id, side, coding, total), decode)
+        end = offset + limit
+        if end > MAX_DECODED_CHUNK_END_BYTES and len(decoded) > MAX_DECODED_CHUNK_END_BYTES:
+            raise HTTPException(
+                status_code=409,
+                detail="compressed body is too large to load in decoded chunks",
+            )
+        return decoded[offset:end], end < len(decoded)
+
     @app.get("/api/flows/{flow_id}/body/{side}/preview")
     async def get_flow_body_preview(
         flow_id: str,
@@ -2012,11 +2063,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="body not stored")
         encoding_name = content_encoding(headers)
         if encoding_name and auto_decompress_enabled(store):
-            raise HTTPException(
-                status_code=409,
-                detail="compressed bodies cannot be loaded as independent text chunks",
+            # ``offset`` counts decoded bytes here, and ``total_bytes`` stays
+            # the stored (compressed) size the hex view reads.
+            chunk, more = await asyncio.to_thread(
+                _decoded_body_window, flow_id, side, encoding_name, total, offset, limit
             )
-        more = offset + len(chunk) < total
+        else:
+            more = offset + len(chunk) < total
+        complete = not more
         selected = (
             _display_charset(charset_name) or charset.DEFAULT_CHARSET
             if charset_name
@@ -2042,7 +2096,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "offset": offset,
             "next_offset": next_offset,
             "total_bytes": total,
-            "truncated": next_offset < total,
+            "truncated": not complete,
         }
         if decoded.had_errors:
             payload["decode_had_errors"] = True

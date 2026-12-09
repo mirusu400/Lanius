@@ -13,8 +13,14 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from app.api.server import FLOW_BODY_PREVIEW_BYTES, create_app, redact_headers
+from app.api.server import (
+    FLOW_BODY_PREVIEW_BYTES,
+    MAX_DECODED_CHUNK_END_BYTES,
+    create_app,
+    redact_headers,
+)
 from app.config import Settings
+from app.content_encoding import decode_content_prefix
 from app.db.store import FlowRecord
 from app.lockdown import PROJECT_SETTING, SCOPE_EGRESS_SETTING
 from app.tls_trust import TRUSTED_CA_SETTING
@@ -238,7 +244,83 @@ def test_flow_preview_shows_prefix_of_large_compressed_body(client) -> None:
     assert detail["response_decode_error"] is None
     assert detail["response_body"] == decoded[:FLOW_BODY_PREVIEW_BYTES].decode()
     assert detail["response_body_truncated"] is True
-    assert detail["response_body_chunkable"] is False
+    assert detail["response_body_chunkable"] is True
+
+
+def test_compressed_body_loads_later_decoded_chunks(client) -> None:
+    # 3-byte characters, so a chunk boundary falls inside one of them.
+    decoded = "가나다라".encode("utf-8") * 60_000
+    compressed = gzip.compress(decoded)
+    seed(
+        client,
+        "gzip-chunks",
+        response_headers=[
+            ("Content-Type", "application/javascript; charset=utf-8"),
+            ("Content-Encoding", "gzip"),
+        ],
+        response_body=compressed,
+    )
+
+    detail = client.get("/api/flows/gzip-chunks").json()
+    text = detail["response_body"]
+    offset = detail["response_body_preview_size"]
+    assert detail["response_body_chunkable"] is True
+    while True:
+        chunk = client.get(
+            f"/api/flows/gzip-chunks/body/response/preview?offset={offset}"
+        ).json()
+        assert chunk["offset"] == offset
+        assert chunk["total_bytes"] == len(compressed)
+        text += chunk["text"]
+        offset = chunk["next_offset"]
+        if not chunk["truncated"]:
+            break
+    assert text.encode("utf-8") == decoded
+    assert offset == len(decoded)
+
+
+def test_compressed_body_chunks_decode_the_body_once(client) -> None:
+    decoded = b"x" * (FLOW_BODY_PREVIEW_BYTES * 3)
+    seed(
+        client,
+        "gzip-once",
+        response_headers=[("Content-Type", "text/plain"), ("Content-Encoding", "gzip")],
+        response_body=gzip.compress(decoded),
+    )
+
+    with mock.patch(
+        "app.api.server.decode_content_prefix", wraps=decode_content_prefix
+    ) as decode:
+        offset = FLOW_BODY_PREVIEW_BYTES
+        while True:
+            chunk = client.get(
+                f"/api/flows/gzip-once/body/response/preview?offset={offset}"
+            ).json()
+            offset = chunk["next_offset"]
+            if not chunk["truncated"]:
+                break
+    assert offset == len(decoded)
+    assert decode.call_count == 1
+
+
+def test_compressed_body_chunks_stay_within_decoded_budget(client) -> None:
+    seed(
+        client,
+        "gzip-bomb",
+        response_headers=[("Content-Type", "text/plain"), ("Content-Encoding", "gzip")],
+        response_body=gzip.compress(b"a" * (MAX_DECODED_CHUNK_END_BYTES + 1024)),
+    )
+
+    below = client.get(
+        "/api/flows/gzip-bomb/body/response/preview"
+        f"?offset={MAX_DECODED_CHUNK_END_BYTES - FLOW_BODY_PREVIEW_BYTES}"
+    )
+    assert below.status_code == 200
+    assert below.json()["truncated"] is True
+    response = client.get(
+        f"/api/flows/gzip-bomb/body/response/preview?offset={MAX_DECODED_CHUNK_END_BYTES}"
+    )
+    assert response.status_code == 409
 
 
 def test_flow_preview_reports_corrupt_compressed_body(client) -> None:
