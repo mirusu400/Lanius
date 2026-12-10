@@ -11,10 +11,18 @@ from typing import Any, Iterator
 from .. import startup_progress
 from .metrics import MIGRATION as METRICS_MIGRATION
 from .endpoint_index import MIGRATION as ENDPOINT_MIGRATION, register_functions
+from .response_bodies import (
+    MIGRATION as RESPONSE_BODY_MIGRATION,
+    MIN_SHARED_BODY_BYTES,
+    is_static_response,
+    share_response_body,
+)
 from .search_index import (
+    CREATE_SEARCH,
+    DROP_SEARCH,
     MIGRATION as SEARCH_MIGRATION,
-    REINDEX_MIGRATION,
     REINDEX_RANGE_SQL,
+    load_headers,
     register_functions as register_search_functions,
 )
 from .history_index import (
@@ -23,15 +31,13 @@ from .history_index import (
     REQUEST_NUMBER_MIGRATION,
 )
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
-# Version 19 rebuilds a potentially multi-gigabyte FTS5 index. The original
-# one-transaction migration could exceed the desktop's 15-minute liveness
-# timeout and leave a similarly large WAL every time it was killed. Keep each
-# transaction small and persist its high-water mark so the next start resumes.
-_SEARCH_REINDEX_VERSION = 19
-_SEARCH_REINDEX_BATCH_SIZE = 32
-_SEARCH_REINDEX_STATE = "lanius_search_reindex_v19"
+# The index can span gigabytes. Persist a cursor so a stopped startup resumes
+# after its last committed range, with a bounded amount of WAL per range.
+_STORAGE_BACKFILL_VERSION = 21
+_STORAGE_BACKFILL_BATCH_SIZE = 32
+_STORAGE_BACKFILL_STATE = "lanius_storage_backfill"
 _MIGRATION_HEARTBEAT_SECONDS = 5.0
 _MIGRATION_PROGRESS_OPCODES = 10_000
 
@@ -286,9 +292,17 @@ _MIGRATIONS: dict[int, tuple[str, ...]] = {
         "ALTER TABLE flows ADD COLUMN response_http_version TEXT",
         "ALTER TABLE fuzzer_runs ADD COLUMN http_mode TEXT",
     ),
-    # Rebuild existing rows for captures saved before combined URLs were indexed.
-    19: REINDEX_MIGRATION,
+    # v21 rebuilds the same rows, including combined URLs. A v18 project can
+    # skip the obsolete index rebuild even when a prior upgrade was stopped.
+    19: ("DROP TABLE IF EXISTS lanius_search_reindex_v19",),
     20: ("ALTER TABLE websocket_messages ADD COLUMN protocol TEXT",),
+    21: RESPONSE_BODY_MIGRATION + DROP_SEARCH + CREATE_SEARCH + (
+        f"""CREATE TABLE {_STORAGE_BACKFILL_STATE} (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+            last_rowid INTEGER
+        )""",
+        f"INSERT INTO {_STORAGE_BACKFILL_STATE}(singleton) SELECT 1 WHERE EXISTS (SELECT 1 FROM flows)",
+    ),
 }
 
 
@@ -307,16 +321,20 @@ def migration_status(path: Path) -> dict[str, Any]:
         if candidate.exists()
     )
     current = SCHEMA_VERSION
+    pending = False
     if path.exists():
         conn = sqlite3.connect(path)
         try:
             current = conn.execute("PRAGMA user_version").fetchone()[0]
+            pending = 0 < current < SCHEMA_VERSION or (
+                current == _STORAGE_BACKFILL_VERSION and _storage_cursor(conn) is not None
+            )
         finally:
             conn.close()
     return {
         "current": current,
         "target": SCHEMA_VERSION,
-        "pending": 0 < current < SCHEMA_VERSION,
+        "pending": pending,
         "size_bytes": size,
     }
 
@@ -350,92 +368,74 @@ def _migration_heartbeat(
 
 def _atomic_migration(conn: sqlite3.Connection, version: int) -> None:
     """Apply one ordinary migration without exposing a partial schema."""
-    conn.execute("SAVEPOINT lanius_migration")
-    try:
+    conn.execute("BEGIN IMMEDIATE")
+    with conn:
+        if conn.execute("PRAGMA user_version").fetchone()[0] >= version:
+            return
         for statement in _MIGRATIONS[version]:
             conn.execute(statement)
         conn.execute(f"PRAGMA user_version = {version}")
-        conn.execute("RELEASE SAVEPOINT lanius_migration")
-    except Exception:
-        conn.execute("ROLLBACK TO SAVEPOINT lanius_migration")
-        conn.execute("RELEASE SAVEPOINT lanius_migration")
-        raise
 
 
-def _reindex_search_chunk(
-    conn: sqlite3.Connection, first_rowid: int, through_rowid: int
-) -> None:
-    """Commit one resumable range of the schema-19 search rebuild."""
-    conn.execute("SAVEPOINT lanius_search_reindex")
-    try:
-        conn.execute(REINDEX_RANGE_SQL, (first_rowid, through_rowid))
-        conn.execute(
-            f"INSERT OR REPLACE INTO {_SEARCH_REINDEX_STATE}(singleton, last_rowid) VALUES (1, ?)",
-            (through_rowid,),
-        )
-        conn.execute("RELEASE SAVEPOINT lanius_search_reindex")
-    except Exception:
-        conn.execute("ROLLBACK TO SAVEPOINT lanius_search_reindex")
-        conn.execute("RELEASE SAVEPOINT lanius_search_reindex")
-        raise
-    # PASSIVE never waits for readers. At engine startup there are none, so it
-    # normally checkpoints the complete range and the next range reuses the
-    # same small WAL instead of appending gigabytes.
-    conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+def _storage_cursor(conn: sqlite3.Connection) -> sqlite3.Row | tuple[Any, ...] | None:
+    return conn.execute(f"SELECT last_rowid FROM {_STORAGE_BACKFILL_STATE} WHERE singleton = 1").fetchone()
 
 
-def _resumable_search_reindex(conn: sqlite3.Connection) -> None:
-    """Upgrade the v18 search index in bounded, restart-safe transactions."""
-    conn.execute(
-        f"""CREATE TABLE IF NOT EXISTS {_SEARCH_REINDEX_STATE} (
-            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-            last_rowid INTEGER NOT NULL
-        )"""
-    )
-    conn.commit()
+def _share_legacy_responses(conn: sqlite3.Connection, first: int, last: int) -> None:
+    # Skip body pages for responses outside the storage policy. Fetch each
+    # eligible BLOB individually so a batch holds at most one body at a time.
+    for row in conn.execute(
+        "SELECT rowid, type, method, status_code, path, response_mime, response_headers,"
+        " length(response_body), response_body_omitted FROM flows WHERE rowid BETWEEN ? AND ?"
+        " AND type = 'http' AND method = 'GET' AND status_code BETWEEN 200 AND 299"
+        " AND NOT response_body_omitted AND length(response_body) >= ?",
+        (first, last, MIN_SHARED_BODY_BYTES),
+    ).fetchall():
+        rowid, flow_type, method, status, path, mime, raw_headers, size, omitted = row
+        mime = next((value for name, value in load_headers(raw_headers) if name.lower() == "content-type"), None) or mime
+        if is_static_response(flow_type, method, status, path, mime, size, omitted):
+            body = conn.execute("SELECT response_body FROM flows WHERE rowid = ?", (rowid,)).fetchone()[0]
+            body_id = share_response_body(conn, body)
+            if body_id is not None:
+                # The update trigger also indexes this row using its shared body.
+                conn.execute("UPDATE flows SET response_body = NULL, response_body_id = ? WHERE rowid = ?", (body_id, rowid))
 
-    checkpoint = conn.execute(
-        f"SELECT last_rowid FROM {_SEARCH_REINDEX_STATE} WHERE singleton = 1"
-    ).fetchone()
-    last_rowid = int(checkpoint[0]) if checkpoint is not None else None
-    completed = int(conn.execute(
-        "SELECT count(*) FROM flows WHERE rowid <= ?", (last_rowid,)
-    ).fetchone()[0])
-    total = int(conn.execute("SELECT count(*) FROM flows").fetchone()[0])
 
-    while True:
-        if last_rowid is None:
-            rowids = conn.execute(
-                "SELECT rowid FROM flows ORDER BY rowid LIMIT ?", (_SEARCH_REINDEX_BATCH_SIZE,)
-            ).fetchall()
+def _backfill_storage_chunk(conn: sqlite3.Connection) -> int:
+    conn.execute("BEGIN IMMEDIATE")
+    with conn:
+        cursor = _storage_cursor(conn)
+        if cursor is None:
+            return 0
+        if cursor[0] is None:
+            ids = conn.execute("SELECT rowid FROM flows ORDER BY rowid LIMIT ?", (_STORAGE_BACKFILL_BATCH_SIZE,)).fetchall()
         else:
-            rowids = conn.execute(
+            ids = conn.execute(
                 "SELECT rowid FROM flows WHERE rowid > ? ORDER BY rowid LIMIT ?",
-                (last_rowid, _SEARCH_REINDEX_BATCH_SIZE),
+                (cursor[0], _STORAGE_BACKFILL_BATCH_SIZE),
             ).fetchall()
-        if not rowids:
-            break
-        through_rowid = int(rowids[-1][0])
-        _reindex_search_chunk(conn, int(rowids[0][0]), through_rowid)
-        last_rowid = through_rowid
-        completed += len(rowids)
-        startup_progress.report(
-            "migrating",
-            version=_SEARCH_REINDEX_VERSION,
-            target=SCHEMA_VERSION,
-            completed=completed,
-            total=total,
-        )
+        if not ids:
+            conn.execute(f"DELETE FROM {_STORAGE_BACKFILL_STATE} WHERE singleton = 1")
+            return 0
+        first, last = ids[0][0], ids[-1][0]
+        _share_legacy_responses(conn, first, last)
+        conn.execute(REINDEX_RANGE_SQL, (first, last))
+        conn.execute(f"UPDATE {_STORAGE_BACKFILL_STATE} SET last_rowid = ? WHERE singleton = 1", (last,))
+    return len(ids)
 
-    conn.execute("SAVEPOINT lanius_search_reindex_finish")
-    try:
-        conn.execute(f"DROP TABLE {_SEARCH_REINDEX_STATE}")
-        conn.execute(f"PRAGMA user_version = {_SEARCH_REINDEX_VERSION}")
-        conn.execute("RELEASE SAVEPOINT lanius_search_reindex_finish")
-    except Exception:
-        conn.execute("ROLLBACK TO SAVEPOINT lanius_search_reindex_finish")
-        conn.execute("RELEASE SAVEPOINT lanius_search_reindex_finish")
-        raise
+
+def _backfill_storage(conn: sqlite3.Connection, last_rowid: int | None) -> None:
+    completed = int(conn.execute("SELECT count(*) FROM flows WHERE rowid <= ?", (last_rowid,)).fetchone()[0])
+    total = int(conn.execute("SELECT count(*) FROM flows").fetchone()[0])
+    while count := _backfill_storage_chunk(conn):
+        # PASSIVE lets each range reuse the WAL without waiting on readers.
+        conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        completed += count
+        startup_progress.report(
+            "migrating", version=_STORAGE_BACKFILL_VERSION, target=SCHEMA_VERSION,
+            completed=completed, total=total,
+        )
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
 
 
 def migrate(conn: sqlite3.Connection) -> int:
@@ -444,23 +444,14 @@ def migrate(conn: sqlite3.Connection) -> int:
     register_search_functions(conn)
     conn.execute("PRAGMA recursive_triggers=ON")
     current = conn.execute("PRAGMA user_version").fetchone()[0]
-    rebuilt_search = False
     for version in sorted(_MIGRATIONS):
-        if version <= current:
-            continue
-        startup_progress.report("migrating", version=version, target=SCHEMA_VERSION)
-        with _migration_heartbeat(conn, version):
-            if version == _SEARCH_REINDEX_VERSION:
-                _resumable_search_reindex(conn)
-                rebuilt_search = True
-            else:
-                # Keep ordinary versions atomic so a crash cannot expose a
-                # half-created table while user_version still names the old schema.
+        if version > current:
+            startup_progress.report("migrating", version=version, target=SCHEMA_VERSION)
+            with _migration_heartbeat(conn, version):
                 _atomic_migration(conn, version)
-        current = version
+            current = version
+        if version == current == _STORAGE_BACKFILL_VERSION and (cursor := _storage_cursor(conn)) is not None:
+            with _migration_heartbeat(conn, version):
+                _backfill_storage(conn, cursor[0])
     conn.commit()
-    if rebuilt_search:
-        # Reclaim an abandoned pre-fix WAL as well as the final schema-20
-        # frames. This is a no-op for rollback-journal and in-memory databases.
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
     return current

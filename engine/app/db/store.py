@@ -44,8 +44,9 @@ class HistoryQueryCancelled(Exception):
     """The requesting client no longer needs this history page."""
 
 from .database_import import validate_project_state
+from .response_bodies import is_static_response, response_body_sql, share_response_body
 from .schema import migrate
-from .search_index import MIGRATION as SEARCH_MIGRATION
+from .search_index import CREATE_SEARCH, DROP_SEARCH, candidate_query
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -403,8 +404,14 @@ _COLUMNS = (
     " request_number, http_mode, upstream_http_version, response_http_version"
 )
 # Rows from before schema 16 have no stored number; theirs is the rowid.
-_SELECT_COLUMNS = _COLUMNS.replace(
+_FLOW_SELECT_COLUMNS = _COLUMNS.replace(
     " request_number", " COALESCE(request_number, flows.rowid) AS request_number"
+)
+_RESPONSE_BODY = response_body_sql()
+_RESPONSE_BODY_SIZE = response_body_sql("length({body})")
+_SELECT_COLUMNS = _FLOW_SELECT_COLUMNS.replace(
+    "response_headers, response_body, response_size",
+    f"response_headers, {_RESPONSE_BODY} AS response_body, response_size",
 )
 
 # Detail panes only need a bounded window into each body.  Keep the limit in
@@ -412,7 +419,7 @@ _SELECT_COLUMNS = _COLUMNS.replace(
 # allocates the full capture and is exactly what makes a 100+ MiB response
 # freeze History.
 _PREVIEW_SELECT_COLUMNS = (
-    _SELECT_COLUMNS
+    _FLOW_SELECT_COLUMNS
     .replace(
         "request_headers, request_body, request_size",
         "request_headers, COALESCE(substr(request_body, 1, :body_limit), zeroblob(0)) AS request_body,"
@@ -420,9 +427,9 @@ _PREVIEW_SELECT_COLUMNS = (
     )
     .replace(
         "response_headers, response_body, response_size",
-        "response_headers, CASE WHEN response_body IS NULL THEN NULL"
-        " ELSE COALESCE(substr(response_body, 1, :body_limit), zeroblob(0)) END AS response_body,"
-        " length(response_body) AS response_body_captured_size, response_size",
+        "response_headers, CASE WHEN response_body IS NOT NULL OR response_body_id IS NOT NULL"
+        f" THEN COALESCE({response_body_sql('substr({body}, 1, :body_limit)')}, zeroblob(0)) END AS response_body,"
+        f" {_RESPONSE_BODY_SIZE} AS response_body_captured_size, response_size",
     )
     # Modified-request snapshots contain base64 bodies.  A large upload can
     # therefore hide another unbounded body in these JSON columns.  Small
@@ -441,7 +448,7 @@ _PREVIEW_SELECT_COLUMNS = (
 # captured response.  Selecting NULL here avoids walking the response BLOB's
 # overflow pages at all.
 _REQUEST_SELECT_COLUMNS = (
-    _SELECT_COLUMNS
+    _FLOW_SELECT_COLUMNS
     .replace(
         "response_headers, response_body, response_size",
         "NULL AS response_headers, NULL AS response_body, response_size",
@@ -687,6 +694,14 @@ class FlowStore:
                 "SET next_value = MAX(next_value, ?) WHERE singleton = 1",
                 (request_number + 1,),
             )
+        body = record.response_body
+        body_id = None
+        if body and is_static_response(
+            record.type, record.method, record.status_code, record.path,
+            _content_type(record.response_headers) or record.response_mime,
+            len(body), record.response_body_omitted,
+        ):
+            body_id = share_response_body(self._conn, body)
         values = (
             record.id,
             record.type,
@@ -707,7 +722,7 @@ class FlowStore:
             record.status_code,
             record.reason,
             _dump_headers(record.response_headers),
-            record.response_body,
+            body if body_id is None else None,
             record.response_size,
             record.response_mime,
             record.completed_at,
@@ -721,17 +736,18 @@ class FlowStore:
             int(record.modified),
             int(record.request_body_omitted),
             int(record.response_body_omitted),
-            request_number, record.http_mode, record.upstream_http_version, record.response_http_version,
+            request_number, record.http_mode, record.upstream_http_version, record.response_http_version, body_id,
         )
+        columns = _COLUMNS + ", response_body_id"
         placeholders = ", ".join(["?"] * len(values))
         updates = ", ".join(
             (f"{column.strip()} = COALESCE(excluded.{column.strip()}, flows.{column.strip()})"
              if column.strip() == "local_source_ip"
              else f"{column.strip()} = excluded.{column.strip()}")
-            for column in _COLUMNS.split(",") if column.strip() != "id"
+            for column in columns.split(",") if column.strip() != "id"
         )
         self._conn.execute(
-            f"INSERT INTO flows ({_COLUMNS}) VALUES ({placeholders})"
+            f"INSERT INTO flows ({columns}) VALUES ({placeholders})"
             f" ON CONFLICT(id) DO UPDATE SET {updates}",
             values,
         )
@@ -754,13 +770,10 @@ class FlowStore:
             # sqlite3's context manager does not begin a transaction for DDL.
             self._conn.execute("BEGIN IMMEDIATE")
             with self._conn:
-                for trigger in (
-                    "flow_search_insert", "flow_search_delete", "flow_search_update"
-                ):
-                    self._conn.execute(f"DROP TRIGGER {trigger}")
-                self._conn.execute("DROP TABLE flow_search")
+                for statement in DROP_SEARCH:
+                    self._conn.execute(statement)
                 self._conn.execute("DELETE FROM flows")
-                for statement in (SEARCH_MIGRATION[0], *SEARCH_MIGRATION[2:]):
+                for statement in CREATE_SEARCH:
                     self._conn.execute(statement)
 
     def has_flow(self, flow_id: str) -> bool:
@@ -929,15 +942,15 @@ class FlowStore:
     def compact_overview(self) -> dict[str, Any]:
         """Disk use and captured sites for a project cleanup preview.
 
-        Content bytes count the bytes stored in body, header and snapshot
-        columns. They are useful for ranking sites, but are not a promise
-        about how much VACUUM will return to the filesystem.
+        Content bytes count each flow's bodies, headers and snapshots.
+        Shared bodies may have references on several sites, so use this to
+        rank sites and measure reclaimed disk space after compaction.
         """
         with self._read_lock:
             rows = self._read_conn.execute(
                 "SELECT scheme, host, port, COUNT(*) AS flows,"
                 " SUM(COALESCE(length(request_body), 0)"
-                " + COALESCE(length(response_body), 0)"
+                f" + COALESCE({_RESPONSE_BODY_SIZE}, 0)"
                 " + COALESCE(length(CAST(request_headers AS BLOB)), 0)"
                 " + COALESCE(length(CAST(response_headers AS BLOB)), 0)"
                 " + COALESCE(length(CAST(request_original AS BLOB)), 0)"
@@ -1073,9 +1086,10 @@ class FlowStore:
     def body_size(self, flow_id: str, side: str) -> int | None:
         if side not in {"request", "response"}:
             raise ValueError("side must be request or response")
+        size_sql = _RESPONSE_BODY_SIZE if side == "response" else "length(request_body)"
         with self._read_lock:
             row = self._read_conn.execute(
-                f"SELECT length({side}_body) FROM flows WHERE id = ?", (flow_id,)
+                f"SELECT {size_sql} FROM flows WHERE id = ?", (flow_id,)
             ).fetchone()
         return int(row[0] or 0) if row is not None else None
 
@@ -1088,12 +1102,17 @@ class FlowStore:
         if any(isinstance(value, bool) or not isinstance(value, int) or value < 0
                for value in (offset, limit)):
             raise ValueError("offset and limit must be non-negative integers")
+        part = "substr({body}, :start, :limit)"
+        if side == "response":
+            part_sql, size_sql = response_body_sql(part), _RESPONSE_BODY_SIZE
+        else:
+            part_sql, size_sql = part.format(body="request_body"), "length(request_body)"
         with self._read_lock:
             row = self._read_conn.execute(
-                f"SELECT substr({side}_body, ?, ?), length({side}_body),"
+                f"SELECT {part_sql}, {size_sql},"
                 f" {side}_headers, {side}_body_omitted"
-                " FROM flows WHERE id = ?",
-                (offset + 1, limit, flow_id),
+                " FROM flows WHERE id = :flow_id",
+                {"start": offset + 1, "limit": limit, "flow_id": flow_id},
             ).fetchone()
         if row is None:
             return None
@@ -1131,9 +1150,10 @@ class FlowStore:
     def get_body_bytes(self, flow_id: str, side: str) -> bytes | None:
         if side not in {"request", "response"}:
             raise ValueError("side must be request or response")
+        body_sql = _RESPONSE_BODY if side == "response" else "request_body"
         with self._read_lock:
             row = self._read_conn.execute(
-                f"SELECT {side}_body, {side}_body_omitted FROM flows WHERE id = ?", (flow_id,)
+                f"SELECT {body_sql}, {side}_body_omitted FROM flows WHERE id = ?", (flow_id,)
             ).fetchone()
         return bytes(row[0]) if row is not None and row[0] is not None and not row[1] else None
 
@@ -1156,7 +1176,7 @@ class FlowStore:
         with self._read_lock:
             # The exact page first, then the same path with another query.
             row = self._read_conn.execute(
-                "SELECT response_headers, response_body, response_body_omitted FROM flows"
+                f"SELECT response_headers, {_RESPONSE_BODY}, response_body_omitted FROM flows"
                 " WHERE scheme = ? AND host = ? AND port IS ? AND path = ?"
                 " AND response_headers IS NOT NULL"
                 " ORDER BY (COALESCE(query, '') = ?) DESC, started_at DESC LIMIT 1",
@@ -1407,16 +1427,15 @@ class FlowStore:
             needed = offset + limit + 1
             probe_search = bool(search) and not ordered_text_scan and needed <= 1000
             if probe_search and search:
-                folded = search.casefold()
-                if len(folded) >= 3 and "\x00" not in folded:
+                candidate = candidate_query(folded_search)
+                if candidate is not None:
                     # MATCH reads postings without loading stored HTTP text.
                     # Skip the body-heavy recent probe for rare/absent terms,
                     # even in the default order. This is only a candidate
                     # count; instr/GLOB below still decide literal matches.
-                    phrase = '"' + folded.replace('"', '""') + '"'
                     probe_search = conn.execute(
                         "SELECT 1 FROM flow_search WHERE flow_search MATCH ? LIMIT 1 OFFSET ?",
-                        (phrase, needed - 1),
+                        (candidate, needed - 1),
                     ).fetchone() is not None
                 elif scope_predicate is not None or not default_sort:
                     # Short terms have no trigram. Avoid scanning all text

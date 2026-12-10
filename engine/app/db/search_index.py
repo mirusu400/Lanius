@@ -8,13 +8,14 @@ import sqlite3
 
 from .. import charset
 from ..content_encoding import BodyDisplayTooLarge, content_encoding, decode_content
+from .response_bodies import response_body_sql
 
-# Full bodies remain in flows. The trigram index is only for search, and
-# indexing a very large response can monopolize SQLite for minutes.
+# Full bodies remain available. Indexing a very large response can monopolize
+# SQLite for minutes.
 MAX_INDEX_BODY_BYTES = 8 * 1024 * 1024
 
 
-def _headers(raw: str | None) -> list[tuple[str, str]]:
+def load_headers(raw: str | None) -> list[tuple[str, str]]:
     try:
         return [(str(k), str(v)) for k, v in json.loads(raw or "[]")]
     except (TypeError, ValueError):
@@ -76,8 +77,8 @@ def search_text(*values: object) -> str:
      response_headers, response_body, comment, reason, error,
      request_original, request_auto_modified, scheme, port, http_version,
      status_code, response_mime, source, client_addr, server_addr) = values
-    req_headers = _headers(request_headers if isinstance(request_headers, str) else None)
-    resp_headers = _headers(response_headers if isinstance(response_headers, str) else None)
+    req_headers = load_headers(request_headers if isinstance(request_headers, str) else None)
+    resp_headers = load_headers(response_headers if isinstance(response_headers, str) else None)
     return "\n".join([
         *_request_urls(scheme, host, port, path, query),
         *(str(value) if value is not None else "" for value in (
@@ -98,6 +99,18 @@ def register_functions(conn: sqlite3.Connection) -> None:
     conn.create_function("lanius_flow_search_text", 21, search_text, deterministic=True)
 
 
+def candidate_query(folded: str) -> str | None:
+    """A bounded postings-only probe. GLOB/instr still decide literal matches."""
+    count = len(folded) - 2
+    if count < 1 or "\x00" in folded:
+        return None
+    # With detail=none, MATCH accepts individual trigrams. Sample across the
+    # term so a common prefix doesn't hide a rare suffix in a long search.
+    offsets = range(count) if count <= 8 else [i * (count - 1) // 7 for i in range(8)]
+    trigrams = dict.fromkeys(folded[i:i + 3] for i in offsets)
+    return " AND ".join('"' + token.replace('"', '""') + '"' for token in trigrams)
+
+
 _FIELDS = (
     "method, host, path, query, request_headers, request_body, "
     "response_headers, response_body, comment, reason, error, "
@@ -105,20 +118,6 @@ _FIELDS = (
     "status_code, response_mime, source, client_addr, server_addr"
 )
 _NEW = ", ".join(f"NEW.{field.strip()}" for field in _FIELDS.split(","))
-
-REINDEX_MIGRATION = (
-    "DELETE FROM flow_search",
-    f"INSERT INTO flow_search(rowid, text) SELECT rowid, lanius_flow_search_text({_FIELDS}) FROM flows",
-)
-
-# Schema migration 19 uses this form in small committed ranges. Replacing a
-# row is equivalent to the old delete-and-insert rebuild, but bounds the WAL
-# and lets a stopped upgrade continue after its last completed range.
-REINDEX_RANGE_SQL = (
-    "INSERT OR REPLACE INTO flow_search(rowid, text) "
-    f"SELECT rowid, lanius_flow_search_text({_FIELDS}) FROM flows "
-    "WHERE rowid BETWEEN ? AND ?"
-)
 
 MIGRATION: tuple[str, ...] = (
     "CREATE VIRTUAL TABLE flow_search USING fts5(text, tokenize='trigram')",
@@ -133,4 +132,42 @@ MIGRATION: tuple[str, ...] = (
         DELETE FROM flow_search WHERE rowid = OLD.rowid;
         INSERT INTO flow_search(rowid, text) VALUES (NEW.rowid, lanius_flow_search_text({_NEW}));
     END""",
+)
+
+
+DROP_SEARCH = (
+    "DROP TRIGGER flow_search_insert", "DROP TRIGGER flow_search_delete",
+    "DROP TRIGGER flow_search_update", "DROP TABLE flow_search",
+)
+
+
+def _search_expression(flow: str) -> str:
+    bounded = f"CASE WHEN length({{body}}) <= {MAX_INDEX_BODY_BYTES} THEN {{body}} END"
+    fields = {
+        "request_body": bounded.format(body=f"{flow}.request_body"),
+        "response_body": response_body_sql(bounded, flow=flow),
+    }
+    return "lanius_flow_search_text(" + ", ".join(
+        fields.get(field, f"{flow}.{field}") for field in _FIELDS.split(", ")
+    ) + ")"
+
+
+# Store text for exact matches and short terms. The index needs only which
+# documents contain a trigram, since we don't rank results or use positions.
+CREATE_SEARCH = (
+    "CREATE VIRTUAL TABLE flow_search USING fts5(text, tokenize='trigram', detail=none, columnsize=0)",
+    f"""CREATE TRIGGER flow_search_insert AFTER INSERT ON flows BEGIN
+        INSERT INTO flow_search(rowid, text) VALUES (NEW.rowid, {_search_expression('NEW')});
+    END""",
+    MIGRATION[3],
+    f"""CREATE TRIGGER flow_search_update AFTER UPDATE ON flows BEGIN
+        DELETE FROM flow_search WHERE rowid = OLD.rowid;
+        INSERT INTO flow_search(rowid, text) VALUES (NEW.rowid, {_search_expression('NEW')});
+    END""",
+)
+
+REINDEX_RANGE_SQL = (
+    "INSERT OR REPLACE INTO flow_search(rowid, text) "
+    f"SELECT rowid, {_search_expression('flows')} FROM flows "
+    "WHERE rowid BETWEEN ? AND ? AND response_body_id IS NULL"
 )

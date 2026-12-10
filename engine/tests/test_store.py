@@ -7,10 +7,11 @@ import threading
 import sqlite3
 import pytest
 
-from app.db import history_index, schema
+from app.db import schema
 from app.db.schema import SCHEMA_VERSION, _MIGRATIONS, migrate
 from app.db.endpoint_index import register_functions as register_endpoint_functions
 from app.db.store import FlowRecord, FlowStore, RequestSnapshot
+from tests.legacy_project import create_legacy_schema
 
 
 def make_record(flow_id: str, **kwargs) -> FlowRecord:
@@ -100,19 +101,11 @@ def test_upsert_many_rolls_back_the_entire_batch_on_failure() -> None:
 
 def test_history_backfills_old_projects_and_never_reads_body_pages(tmp_path) -> None:
     path = tmp_path / "v11.sqlite"
-    original = FlowStore(path)
-    original.upsert(make_record("large", response_body=b"x" * (10 * 1024 * 1024)))
-    with original._conn:
-        for trigger in ("flow_history_insert", "flow_history_delete", "flow_history_update"):
-            original._conn.execute(f"DROP TRIGGER {trigger}")
-        original._conn.execute("DROP TABLE flow_history")
-        original._conn.execute("DROP INDEX idx_flows_request_number")
-        original._conn.execute("DROP TABLE flow_request_sequence")
-        original._conn.execute("ALTER TABLE flows DROP COLUMN request_number")
-        original._conn.execute("ALTER TABLE flows DROP COLUMN request_body_omitted")
-        original._conn.execute("ALTER TABLE flows DROP COLUMN response_body_omitted")
-        remove_http_protocol_columns(original._conn)
-        original._conn.execute("PRAGMA user_version=11")
+    original = sqlite3.connect(path)
+    create_legacy_schema(original, 11)
+    with original:
+        original.execute("INSERT INTO flows(id, path, response_body) VALUES ('large', '/api/items', ?)",
+                         (b"x" * (10 * 1024 * 1024),))
     original.close()
 
     store = FlowStore(path)
@@ -134,22 +127,10 @@ def test_request_number_migration_never_rewrites_captured_rows(tmp_path) -> None
     # Rewriting every row would also rewrite its bodies and fire the search
     # triggers; on a multi-gigabyte project that outlasts desktop startup.
     path = tmp_path / "v15.sqlite"
-    original = FlowStore(path)
-    for started_at, flow_id in enumerate(("a", "b", "c"), start=1):
-        original.upsert(make_record(flow_id, started_at=started_at))
-    original.delete(["b"])
-    with original._conn:
-        original._conn.execute("UPDATE flows SET request_number = NULL")
-        original._conn.execute("UPDATE flow_history SET request_number = NULL")
-        # Put back the schema-15 history triggers, which predate the column.
-        for statement in history_index.MEDIA_MIGRATION[4:]:
-            original._conn.execute(statement)
-        original._conn.execute("DROP INDEX idx_flows_request_number")
-        original._conn.execute("DROP TABLE flow_request_sequence")
-        original._conn.execute("ALTER TABLE flows DROP COLUMN request_number")
-        original._conn.execute("ALTER TABLE flow_history DROP COLUMN request_number")
-        remove_http_protocol_columns(original._conn)
-        original._conn.execute("PRAGMA user_version=15")
+    original = sqlite3.connect(path)
+    create_legacy_schema(original, 15)
+    with original:
+        original.execute("INSERT INTO flows(rowid, id, started_at) VALUES (1, 'a', 1), (3, 'c', 3)")
     original.close()
 
     conn = sqlite3.connect(path)
@@ -248,21 +229,16 @@ def test_migrate_upgrades_a_v1_database(tmp_path) -> None:
 
 def test_default_scope_migration_preserves_explicit_capture_opt_out(tmp_path) -> None:
     path = tmp_path / "v16.sqlite"
-    store = FlowStore(path)
-    store.close()
-
     conn = sqlite3.connect(path)
-    conn.execute("DELETE FROM scope_rules WHERE host IN ('*.google.com', '*.gvt1.com')")
+    create_legacy_schema(conn, 16)
     conn.execute(
         """INSERT INTO scope_rules
            (kind, host, path, protocol, port, match_type, enabled)
            VALUES ('exclude', '*.google.com', '/*', 'any', NULL, 'glob', 0)"""
     )
     conn.execute(
-        "UPDATE settings SET value='0' WHERE key='scope.restrict_capture'"
+        "INSERT INTO settings(key, value) VALUES ('scope.restrict_capture', '0')"
     )
-    remove_http_protocol_columns(conn)
-    conn.execute("PRAGMA user_version = 16")
     conn.commit()
 
     assert migrate(conn) == SCHEMA_VERSION
@@ -523,16 +499,14 @@ def test_history_search_matches_host_and_path_as_one_url() -> None:
 
 def test_url_search_reindexes_existing_history(tmp_path) -> None:
     path = tmp_path / "old-search.sqlite"
-    store = FlowStore(path)
-    store.upsert(make_record("old", host="naver.com", path="/test123"))
-    store.close()
-
     # Simulate the old index, where host and path were separate lines.
     conn = sqlite3.connect(path)
+    create_legacy_schema(conn, 18)
+    conn.execute("INSERT INTO flows(id, host, path) VALUES ('old', 'naver.com', '/test123')")
     conn.execute("DELETE FROM flow_search")
     conn.execute("INSERT INTO flow_search(rowid, text) VALUES (1, 'naver.com\n/test123')")
-    conn.execute("PRAGMA user_version = 18")
-    conn.execute("ALTER TABLE websocket_messages DROP COLUMN protocol")
+    conn.execute("CREATE TABLE lanius_search_reindex_v19(singleton INTEGER PRIMARY KEY, last_rowid INTEGER)")
+    conn.execute("INSERT INTO lanius_search_reindex_v19 VALUES (1, 1)")
     conn.commit()
     conn.close()
 
@@ -545,62 +519,60 @@ def test_url_search_reindexes_existing_history(tmp_path) -> None:
         upgraded.close()
 
 
-def test_url_search_reindex_resumes_after_a_committed_batch(tmp_path, monkeypatch) -> None:
+def test_storage_backfill_resumes_after_a_committed_batch(tmp_path, monkeypatch) -> None:
     path = tmp_path / "interrupted-search.sqlite"
-    store = FlowStore(path)
-    for number in range(1, 6):
-        store.upsert(make_record(
-            f"old-{number}", host="resume.test", path=f"/item/{number}"
-        ))
-    store.close()
-
     conn = sqlite3.connect(path)
-    conn.execute("DELETE FROM flow_search")
-    conn.execute(
-        "INSERT INTO flow_search(rowid, text) SELECT rowid, 'legacy text' FROM flows"
+    create_legacy_schema(conn, 20)
+    body = b"/* shared stylesheet marker */\n" * 40
+    conn.executemany(
+        "INSERT INTO flows(id, method, scheme, host, path, status_code, response_mime, response_body)"
+        " VALUES (?, 'GET', 'https', 'resume.test', ?, 200, 'text/css', ?)",
+        [(f"old-{number}", f"/item/{number}", body) for number in range(1, 6)],
     )
-    conn.execute("ALTER TABLE websocket_messages DROP COLUMN protocol")
-    conn.execute("PRAGMA user_version = 18")
     conn.commit()
 
-    monkeypatch.setattr(schema, "_SEARCH_REINDEX_BATCH_SIZE", 2)
-    reindex_chunk = schema._reindex_search_chunk
+    monkeypatch.setattr(schema, "_STORAGE_BACKFILL_BATCH_SIZE", 2)
+    backfill_chunk = schema._backfill_storage_chunk
 
-    def stop_after_first_batch(db, first_rowid, through_rowid):
-        reindex_chunk(db, first_rowid, through_rowid)
+    def stop_after_first_batch(db):
+        backfill_chunk(db)
         raise RuntimeError("simulated process stop")
 
-    monkeypatch.setattr(schema, "_reindex_search_chunk", stop_after_first_batch)
+    monkeypatch.setattr(schema, "_backfill_storage_chunk", stop_after_first_batch)
     with pytest.raises(RuntimeError, match="simulated process stop"):
         schema.migrate(conn)
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     assert conn.execute(
-        "SELECT last_rowid FROM lanius_search_reindex_v19"
+        "SELECT last_rowid FROM lanius_storage_backfill"
     ).fetchone() == (2,)
+    assert schema.migration_status(path)["pending"] is True
     assert "https://resume.test/item/1" in conn.execute(
         "SELECT text FROM flow_search WHERE rowid = 1"
     ).fetchone()[0]
     assert conn.execute(
         "SELECT text FROM flow_search WHERE rowid = 3"
-    ).fetchone() == ("legacy text",)
-    conn.close()
-
-    resumed_ranges = []
-
-    def record_resumed_batch(db, first_rowid, through_rowid):
-        resumed_ranges.append((first_rowid, through_rowid))
-        reindex_chunk(db, first_rowid, through_rowid)
-
-    monkeypatch.setattr(schema, "_reindex_search_chunk", record_resumed_batch)
-    conn = sqlite3.connect(path)
-    assert schema.migrate(conn) == SCHEMA_VERSION
-    assert resumed_ranges == [(3, 4), (5, 5)]
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-    assert conn.execute(
-        "SELECT name FROM sqlite_master WHERE name = 'lanius_search_reindex_v19'"
     ).fetchone() is None
     conn.close()
+
+    resumed_batches = []
+
+    def record_resumed_batch(db):
+        count = backfill_chunk(db)
+        resumed_batches.append(count)
+        return count
+
+    monkeypatch.setattr(schema, "_backfill_storage_chunk", record_resumed_batch)
+    conn = sqlite3.connect(path)
+    assert schema.migrate(conn) == SCHEMA_VERSION
+    assert resumed_batches == [2, 1, 0]
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert conn.execute(
+        "SELECT last_rowid FROM lanius_storage_backfill"
+    ).fetchone() is None
+    assert conn.execute("SELECT body FROM flow_response_bodies").fetchall() == [(body,)]
+    conn.close()
+    assert schema.migration_status(path)["pending"] is False
 
     upgraded = FlowStore(path)
     try:
@@ -608,29 +580,26 @@ def test_url_search_reindex_resumes_after_a_committed_batch(tmp_path, monkeypatc
             assert [item["id"] for item in upgraded.page_summaries(
                 search=f"resume.test/item/{number}"
             )["items"]] == [f"old-{number}"]
+            assert upgraded.get_body_bytes(f"old-{number}", "response") == body
+        assert len(upgraded.page_summaries(search="shared stylesheet marker")["items"]) == 5
     finally:
         upgraded.close()
 
 
-def test_url_search_reindex_checkpoints_and_truncates_wal(tmp_path, monkeypatch) -> None:
+def test_storage_backfill_checkpoints_and_truncates_wal(tmp_path, monkeypatch) -> None:
     path = tmp_path / "bounded-search-wal.sqlite"
-    store = FlowStore(path)
-    for number in range(12):
-        store.upsert(make_record(
-            f"flow-{number}", path=f"/old/{number}",
-            response_body=(f"search-body-{number} ".encode() * 4_000),
-        ))
-    store.close()
-
     conn = sqlite3.connect(path)
+    create_legacy_schema(conn, 20)
     assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
     conn.execute("PRAGMA wal_autocheckpoint=0")
-    conn.execute("ALTER TABLE websocket_messages DROP COLUMN protocol")
-    conn.execute("PRAGMA user_version = 18")
+    conn.executemany("INSERT INTO flows(id, path, response_body) VALUES (?, ?, ?)", [
+        (f"flow-{number}", f"/old/{number}", f"search-body-{number} ".encode() * 4_000)
+        for number in range(12)
+    ])
     conn.commit()
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
 
-    monkeypatch.setattr(schema, "_SEARCH_REINDEX_BATCH_SIZE", 2)
+    monkeypatch.setattr(schema, "_STORAGE_BACKFILL_BATCH_SIZE", 2)
     assert schema.migrate(conn) == SCHEMA_VERSION
     wal = path.with_name(path.name + "-wal")
     assert not wal.exists() or wal.stat().st_size == 0
@@ -960,12 +929,3 @@ def test_file_reader_does_not_hold_capture_write_lock(tmp_path) -> None:
         reader.join(timeout=3)
         writer.join(timeout=3)
         store.close()
-
-
-def remove_http_protocol_columns(conn):
-    # These fixtures deliberately reconstruct an old schema from a fresh DB.
-    conn.execute("ALTER TABLE websocket_messages DROP COLUMN protocol")
-    for column in ("http_mode", "upstream_http_version", "response_http_version"):
-        conn.execute(f"ALTER TABLE flows DROP COLUMN {column}")
-    if "http_mode" in {row[1] for row in conn.execute("PRAGMA table_info(fuzzer_runs)")}:
-        conn.execute("ALTER TABLE fuzzer_runs DROP COLUMN http_mode")

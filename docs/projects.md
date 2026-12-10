@@ -71,9 +71,22 @@ During cleanup, the screen shows the current database step and elapsed time.
 The deletion step also shows the share of selected requests processed; search
 index optimization and database rebuilding do not have a reliable percentage.
 
-Existing projects build summary and full text indexes once when first opened
-after upgrading; a large project can take minutes on that first launch and
-requires additional disk space.
+Lanius shares byte-identical static HTTP response bodies within each project.
+Eligible bodies are at least 1 KiB and come from successful GET requests for
+assets such as scripts, stylesheets, images, media, fonts, and WebAssembly.
+Each capture keeps its URL, headers, timings, and access to the original body.
+History uses a compact trigram index and still matches literal text in bodies
+and headers.
+
+Existing projects migrate their saved responses and search index on first open.
+Large projects can take minutes. An interrupted upgrade resumes from its last
+committed batch. Use **Compact database only** afterward to return freed pages
+to disk.
+
+In direct SQLite queries, a shared response has a `flows.response_body_id`
+pointing to `flow_response_bodies.id`. Read `flow_response_bodies.body` for
+shared responses and `flows.response_body` for inline responses.
+
 HTTP History uses a separate table of small summary rows, so listing requests
 does not read large request or response bodies. This table is built once when
 an older project is opened or imported.

@@ -60,6 +60,11 @@ def _validate(conn: sqlite3.Connection) -> None:
     for name, (kind, table, _) in actual.items():
         if name not in expected and (kind in {"trigger", "view"} or table in core_tables):
             raise ValueError(f"unsupported SQLite schema object: {name}")
+    if version >= 21 and conn.execute(
+        "SELECT 1 FROM flows WHERE response_body_id IS NOT NULL AND (response_body IS NOT NULL"
+        " OR NOT EXISTS (SELECT 1 FROM flow_response_bodies WHERE id = flows.response_body_id)) LIMIT 1"
+    ).fetchone():
+        raise ValueError("the SQLite backup contains an invalid shared response body reference")
 
 
 def validate_project_state(conn: sqlite3.Connection) -> None:

@@ -7,11 +7,11 @@ from contextlib import closing
 import pytest
 
 from app.db.database_import import prepare_database
-from app.db.history_index import MEDIA_MIGRATION
 from app.db.schema import SCHEMA_VERSION
 from app.db.store import FlowRecord, FlowStore
 from app.lockdown import PROJECT_SETTING
 from app.tls_trust import TRUSTED_CA_SETTING
+from tests.legacy_project import create_legacy_schema
 
 
 def make_backup(path):
@@ -35,6 +35,11 @@ def make_backup(path):
 def test_restore_keeps_raw_bodies_websockets_tabs_marks_and_payload_store_handles(tmp_path):
     path = tmp_path / "backup.sqlite"
     source = make_backup(path)
+    css = b".box { display: grid; }\n" * 80
+    source.upsert_many([
+        FlowRecord(id=asset, method="GET", status_code=200, path=f"/{asset}.css", response_body=css)
+        for asset in ("asset-1", "asset-2")
+    ])
     source.close()
     before = hashlib.sha256(path.read_bytes()).digest()
     prepared = prepare_database(path)
@@ -46,6 +51,9 @@ def test_restore_keeps_raw_bodies_websockets_tabs_marks_and_payload_store_handle
         assert current.get("old") is None
         assert current.get_body_bytes("raw", "request") == b"\xff\x00request"
         assert current.get_body_bytes("raw", "response") == b"\xfe\x00response"
+        assert current.get_body_bytes("asset-1", "response") == css
+        assert current.get_body_bytes("asset-2", "response") == css
+        assert {row["id"] for row in current.page_summaries(search="display: grid")["items"]} == {"asset-1", "asset-2"}
         assert current.get_websocket_message_bytes("ws") == b"\xff\x01frame"
         message = current.page_websocket_messages()["items"][0]
         assert message["paused"] is False and message["dropped"] is True
@@ -65,23 +73,9 @@ def test_restore_keeps_raw_bodies_websockets_tabs_marks_and_payload_store_handle
 @pytest.mark.parametrize("version", [11, 12])
 def test_older_backup_is_upgraded_on_a_copy(tmp_path, version):
     path = tmp_path / "v11.sqlite"
-    source = make_backup(path)
-    with source._conn:
-        for trigger in ("flow_history_insert", "flow_history_delete", "flow_history_update"):
-            source._conn.execute(f"DROP TRIGGER {trigger}")
-        source._conn.execute("DROP TABLE flow_history")
-        source._conn.execute("DROP INDEX idx_flows_request_number")
-        source._conn.execute("DROP TABLE flow_request_sequence")
-        source._conn.execute("ALTER TABLE flows DROP COLUMN request_number")
-        source._conn.execute("ALTER TABLE flows DROP COLUMN request_body_omitted")
-        source._conn.execute("ALTER TABLE flows DROP COLUMN response_body_omitted")
-        if version == 12:
-            from app.db.history_index import MIGRATION
-            for statement in MIGRATION:
-                source._conn.execute(statement)
-        remove_http_protocol_columns(source._conn)
-        source._conn.execute(f"PRAGMA user_version={version}")
-    source.close()
+    with closing(sqlite3.connect(path)) as source, source:
+        create_legacy_schema(source, version)
+        source.execute("INSERT INTO flows(id, path) VALUES ('raw', '/raw')")
     prepared = prepare_database(path)
     try:
         # sqlite3's context manager ends a transaction but does not close
@@ -100,18 +94,15 @@ def test_v18_import_reindexes_signed_rowids_across_batches(tmp_path, monkeypatch
 
     path = tmp_path / "signed-rowids.sqlite"
     rowids = [-(2**63), -1, 0, 2**63 - 1]
-    source = FlowStore(path)
-    with source._conn:
-        source._conn.executemany(
+    with closing(sqlite3.connect(path)) as source, source:
+        create_legacy_schema(source, 18)
+        source.executemany(
             "INSERT INTO flows(rowid, id, scheme, host, path) VALUES (?, ?, 'https', 'old.test', '/path')",
             [(rowid, str(rowid)) for rowid in rowids],
         )
-        source._conn.execute("UPDATE flow_search SET text = 'old.test' || char(10) || '/path'")
-        source._conn.execute("ALTER TABLE websocket_messages DROP COLUMN protocol")
-        source._conn.execute("PRAGMA user_version=18")
-    source.close()
+        source.execute("UPDATE flow_search SET text = 'old.test' || char(10) || '/path'")
 
-    monkeypatch.setattr(schema, "_SEARCH_REINDEX_BATCH_SIZE", 1)
+    monkeypatch.setattr(schema, "_STORAGE_BACKFILL_BATCH_SIZE", 1)
     prepared = prepare_database(path)
     try:
         with closing(sqlite3.connect(prepared.path)) as conn:
@@ -145,22 +136,9 @@ def test_rejects_modified_core_triggers_before_restoration(tmp_path):
 
 def test_rejects_legacy_backup_with_colliding_fuzzer_table(tmp_path):
     path = tmp_path / "colliding.sqlite"
-    source = make_backup(path)
-    with source._conn:
-        source._conn.execute("DROP TRIGGER flow_history_insert")
-        source._conn.execute("DROP TRIGGER flow_history_update")
-        source._conn.execute("DROP INDEX idx_flows_request_number")
-        source._conn.execute("DROP TABLE flow_request_sequence")
-        source._conn.execute("ALTER TABLE flows DROP COLUMN request_number")
-        source._conn.execute("ALTER TABLE flow_history DROP COLUMN request_number")
-        for statement in MEDIA_MIGRATION[-2:]:
-            source._conn.execute(statement)
-        source._conn.execute("DROP TABLE fuzzer_results")
-        source._conn.execute("DROP TABLE fuzzer_runs")
-        source._conn.execute("CREATE TABLE fuzzer_runs (id TEXT PRIMARY KEY, started_at REAL)")
-        remove_http_protocol_columns(source._conn)
-        source._conn.execute("PRAGMA user_version=13")
-    source.close()
+    with closing(sqlite3.connect(path)) as source, source:
+        create_legacy_schema(source, 13)
+        source.execute("CREATE TABLE fuzzer_runs (id TEXT PRIMARY KEY, started_at REAL)")
 
     with pytest.raises(ValueError, match="not a recognized Lanius SQLite schema: fuzzer_runs"):
         prepare_database(path)
@@ -187,17 +165,9 @@ def test_restore_preserves_current_trust_and_enabled_lockdown(tmp_path, trusted_
         prepared.cleanup()
 
 
-def remove_http_protocol_columns(conn):
-    # These fixtures deliberately reconstruct an old schema from a fresh DB.
-    conn.execute("ALTER TABLE websocket_messages DROP COLUMN protocol")
-    for column in ("http_mode", "upstream_http_version", "response_http_version"):
-        conn.execute(f"ALTER TABLE flows DROP COLUMN {column}")
-    if "http_mode" in {row[1] for row in conn.execute("PRAGMA table_info(fuzzer_runs)")}:
-        conn.execute("ALTER TABLE fuzzer_runs DROP COLUMN http_mode")
-
-
 @pytest.mark.parametrize("mutation", [
     "CREATE UNIQUE INDEX extra ON flows(host)",
+    "UPDATE flows SET response_body=NULL, response_body_id=999 WHERE id='raw'",
     "UPDATE scope_rules SET match_type='regex', host='['",
     """INSERT INTO fuzzer_runs
        (id,mode,url,template,total,status,started_at,payload_sets,concurrency,delay)
