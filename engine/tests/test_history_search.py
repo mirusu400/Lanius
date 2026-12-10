@@ -255,3 +255,28 @@ def test_short_search_stops_reading_text_when_page_is_full(tmp_path):
         assert 0 < visited <= 24
     finally:
         store.close()
+
+
+def test_hash_search_matches_request_number(tmp_path):
+    store = FlowStore(tmp_path / "numbers.sqlite")
+    try:
+        store.upsert_many([
+            FlowRecord(id=str(i), started_at=float(i), path=f"/n/{i}", response_body=b"#12")
+            for i in range(30)
+        ])
+        number = store.page_summaries(limit=50)["items"][3]["request_number"]
+        for term in (f"#{number}", f" # {number} "):
+            page = store.page_summaries(search=term, limit=50)
+            assert [row["request_number"] for row in page["items"]] == [number]
+            assert [r.request_number for r in store.list(search=term)] == [number]
+        # Other filters still apply, and an unknown number matches nothing.
+        assert store.page_summaries(search=f"#{number}", methods=["POST"])["items"] == []
+        assert store.page_summaries(search="#99999")["items"] == []
+        # Every body contains "#12", but that term is a number search.
+        assert len(store.page_summaries(search="#12", sort_by="host", limit=50)["items"]) == 1
+        assert len(store.page_summaries(search="#12 ", limit=50)["items"]) == 1
+        assert len(store.page_summaries(search="#1", limit=50)["items"]) == 1
+        # Anything else stays a text search.
+        assert len(store.page_summaries(search="12", limit=50)["items"]) > 1
+    finally:
+        store.close()

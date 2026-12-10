@@ -8,6 +8,7 @@ import {
   formatUrl,
   matchesFilters,
   mergeFlow,
+  searchHighlight,
   statusClass,
 } from './proxyModel';
 
@@ -80,6 +81,13 @@ describe('matchesFilters', () => {
     expect(matchesFilters(flow({ source: 'fuzzer' }), filters)).toBe(false);
     expect(matchesFilters(flow({ source: 'replay' }), filters)).toBe(true);
     expect(matchesFilters(flow(), filters)).toBe(true);
+  });
+  it('matches #123 against the request number', () => {
+    expect(matchesFilters(flow({ request_number: 123 }), { search: '#123' })).toBe(true);
+    expect(matchesFilters(flow({ request_number: 123 }), { search: ' # 123 ' })).toBe(true);
+    expect(matchesFilters(flow({ request_number: 12 }), { search: '#123' })).toBe(false);
+    expect(searchHighlight('#123')).toBe('');
+    expect(searchHighlight('example')).toBe('example');
   });
   it('accepts everything with empty filters', () => {
     expect(matchesFilters(flow(), {})).toBe(true);

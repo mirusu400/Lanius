@@ -54,7 +54,7 @@ import { FilterBar, type HistoryLayout } from '../components/FilterBar';
 import { InterceptPanel } from '../components/InterceptPanel';
 import { HistoryEmpty } from '../components/HistoryEmpty';
 import { WebSocketPanel } from '../components/WebSocketPanel';
-import { matchesFilters, mergeFlow } from './proxyModel';
+import { matchesFilters, mergeFlow, searchHighlight } from './proxyModel';
 import { msg, rawMsg, renderMessage, useT, type Message } from '../i18n';
 import { useReportBusy } from '../components/busy';
 import { Busy } from '../components/Spinner';
@@ -854,7 +854,7 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
               <Busy busy={queryLoading} label={t('proxy.searching')}>
                 <FlowTable
                   flows={flows}
-                  searchQuery={filters.search || ''}
+                  searchQuery={searchHighlight(filters.search)}
                   selectedId={selected}
                   selectedIds={selectedSet}
                   onSelect={selectHistoryFlow}
@@ -874,7 +874,7 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
                 />
               </Busy>
             }
-            second={<FlowDetailView flow={selectedFlow} searchQuery={filters.search || ''} inspector onLoaded={settleReveal} />}
+            second={<FlowDetailView flow={selectedFlow} searchQuery={searchHighlight(filters.search)} inspector onLoaded={settleReveal} />}
           />
           <ConfirmDialog
             open={confirmClear}

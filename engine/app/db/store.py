@@ -464,6 +464,12 @@ _SUMMARY_COLUMNS = (
 )
 
 
+def _request_number_search(search: str | None) -> int | None:
+    """``#123`` in the history search box means request number 123."""
+    match = re.fullmatch(r"\s*#\s*(\d{1,18})\s*", search or "")
+    return int(match.group(1)) if match else None
+
+
 def _like_literal(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
@@ -1193,7 +1199,11 @@ class FlowStore:
         extensions: Sequence[str] | None = None,
         exclude_extensions: Sequence[str] | None = None,
     ) -> List[FlowRecord]:
+        request_number = _request_number_search(search)
+        if request_number is not None:
+            search = None
         where, params = self._flow_filters(
+            request_number=request_number,
             host=host, method=method, status_code=status_code, search=search,
             methods=methods, status_classes=status_classes,
             extensions=extensions, exclude_extensions=exclude_extensions,
@@ -1210,6 +1220,7 @@ class FlowStore:
     def _flow_filters(
         *, host: str | None = None, method: str | None = None,
         status_code: int | None = None, search: str | None = None,
+        request_number: int | None = None,
         methods: Sequence[str] | None = None,
         status_classes: Sequence[int] | None = None,
         extensions: Sequence[str] | None = None,
@@ -1259,6 +1270,14 @@ class FlowStore:
             placeholders = ", ".join("?" for _ in exclude_sources)
             clauses.append(f"COALESCE(source, 'proxy') NOT IN ({placeholders})")
             params.extend(exclude_sources)
+        if request_number is not None:
+            # Rows from before schema 16 have no stored number; theirs is the
+            # rowid. The subquery uses the unique index on flows.
+            clauses.append(
+                "(rowid IN (SELECT rowid FROM flows WHERE request_number = ?)"
+                " OR (request_number IS NULL AND rowid = ?))"
+            )
+            params.extend([request_number, request_number])
         if search:
             clauses.append("rowid IN (SELECT rowid FROM flow_search WHERE text GLOB ?)")
             params.append(f"*{_glob_literal(search.casefold())}*")
@@ -1346,6 +1365,9 @@ class FlowStore:
             raise ValueError("cursor is only available for newest-first history")
         direction = "DESC" if sort_desc else "ASC"
         order = f"{sort_columns[sort_by]} {direction}, flows.rowid {direction}"
+        request_number = _request_number_search(search)
+        if request_number is not None:
+            search = None
         # One/two-character terms have no trigram postings. In newest-first
         # order, scan text by history row and stop as soon as the page is full
         # instead of materializing matches across the entire project.
@@ -1354,6 +1376,7 @@ class FlowStore:
         where, params = self._flow_filters(
             host=host, method=method, status_code=status_code,
             search=None if ordered_text_scan else search,
+            request_number=request_number,
             methods=methods, status_classes=status_classes,
             extensions=extensions, exclude_extensions=exclude_extensions,
             exclude_sources=exclude_sources,

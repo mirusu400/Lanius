@@ -11,6 +11,7 @@ interface FilterableFlow {
   bookmarked?: boolean;
   annotation_color?: FlowSummary['annotation_color'];
   source?: string;
+  request_number?: number | null;
 }
 
 export const MAX_FLOWS = 5000;
@@ -28,6 +29,17 @@ export function mergeFlow(
     return next;
   }
   return [incoming, ...flows].slice(0, maxFlows);
+}
+
+/** `#123` in the history search box means request number 123. */
+export function requestNumberSearch(search: string | undefined): number | null {
+  const match = /^\s*#\s*(\d{1,15})\s*$/.exec(search ?? '');
+  return match ? Number(match[1]) : null;
+}
+
+/** The text to highlight for a search; a request-number search has none. */
+export function searchHighlight(search: string | undefined): string {
+  return requestNumberSearch(search) === null ? search ?? '' : '';
 }
 
 export function matchesFilters(
@@ -54,7 +66,10 @@ export function matchesFilters(
   const extension = filename.includes('.') ? filename.split('.').pop()?.toLowerCase() : undefined;
   if (filters.extensions?.length && !filters.extensions.some((ext) => ext.toLowerCase().replace(/^\./, '') === extension)) return false;
   if (filters.excludeExtensions?.some((ext) => ext.toLowerCase().replace(/^\./, '') === extension)) return false;
-  if (filters.search) {
+  const requestNumber = requestNumberSearch(filters.search);
+  if (requestNumber !== null) {
+    if (flow.request_number !== requestNumber) return false;
+  } else if (filters.search) {
     const needle = filters.search.toLowerCase();
     const haystack =
       `${flow.host ?? ''}${flow.path ?? ''}${flow.query ?? ''}`.toLowerCase();
