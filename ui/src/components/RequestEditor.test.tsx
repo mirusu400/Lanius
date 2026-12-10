@@ -52,7 +52,7 @@ describe('what gets sent', () => {
     await userEvent.click(tab(t('detail.view.raw')));
     expect(box().value).toBe(RAW);
     expect(box().wrap).toBe('off');
-    expect(document.querySelector('.highlight-editor-overlay')?.textContent).toBe(RAW);
+    expect(document.querySelector('.highlight-editor-overlay')?.textContent).toBe(`${RAW}\n`);
     expect(document.querySelectorAll('.highlight-editor-overlay .code-line-ending')).toHaveLength(4);
     expect(onChange).not.toHaveBeenCalled();
 

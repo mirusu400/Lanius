@@ -140,8 +140,12 @@ export function HighlightedEditor({ text, onChange, headers, responsePath, class
 }) {
   const highlight = useMemo(() => withLineEndings(markHighlightedHtml(markPatternHighlightedHtml(messageHtml(text, headers, responsePath), highlightPattern), query, activeIndex), showLineEndings, true), [text, headers, responsePath, showLineEndings, highlightPattern, query, activeIndex]);
   const overlay = useRef<HTMLPreElement>(null);
+  // A textarea draws an empty last line after a trailing line ending; a pre
+  // does not. The overlay would then scroll one line less than the textarea,
+  // and at the bottom every line drawn would sit one row below its caret and
+  // selection. One extra newline gives both the same height in every case.
   return <div className={`highlight-editor code-wrap-${wrap ? 'on' : 'off'}${containerClassName ? ` ${containerClassName}` : ''}`}>
-    <pre ref={overlay} className="highlight-editor-overlay mono syntax-code" aria-hidden="true"><code dangerouslySetInnerHTML={{ __html: highlight }} /></pre>
+    <pre ref={overlay} className="highlight-editor-overlay mono syntax-code" aria-hidden="true"><code dangerouslySetInnerHTML={{ __html: `${highlight}\n` }} /></pre>
     <UndoableTextarea
       textareaRef={editorRef}
       className={className}

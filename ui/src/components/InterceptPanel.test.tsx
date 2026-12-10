@@ -499,7 +499,7 @@ describe('InterceptPanel', () => {
     expect(editorEl().getAttribute('wrap')).toBe('soft');
     expect(document.querySelector('.highlight-editor-overlay .hljs-keyword')?.textContent).toBe('POST');
     expect(document.querySelector('.highlight-editor-overlay .hljs-attr')?.textContent).toBe('Content-Type');
-    expect(document.querySelector('.highlight-editor-overlay')?.textContent).toBe(editorEl().value);
+    expect(document.querySelector('.highlight-editor-overlay')?.textContent).toBe(`${editorEl().value}\n`);
     await user.keyboard('{ArrowUp}');
     await waitFor(() => expect(editorEl().value).toContain('/original'));
   });

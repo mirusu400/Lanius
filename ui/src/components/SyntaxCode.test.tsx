@@ -96,7 +96,19 @@ it('aligns editable line endings with textarea normalisation while labelling the
   const { container } = render(<HighlightedEditor text={source} headers={[]} className="replay-editor"
     showLineEndings onChange={() => { throw new Error('A display option must not edit the request'); }} />);
   const textarea = container.querySelector('textarea')!;
-  expect(container.querySelector('pre')?.textContent).toBe(textarea.value);
+  expect(container.querySelector('pre')?.textContent).toBe(`${textarea.value}\n`);
   expect([...container.querySelectorAll('.code-line-ending')].map((node) => node.getAttribute('data-eol')))
     .toEqual(['\\r\\n', '\\r\\n', '\\r\\n', '\\r', '\\n']);
+});
+
+it('gives the overlay the empty last line a textarea draws after a trailing line ending', () => {
+  // A pre ignores one final newline, so the extra one keeps both layers the
+  // same height and scrolled to the same row at the bottom of the request.
+  for (const source of ['a\r\nb', 'a\r\nb\r\n', 'a\nb\r']) {
+    const { container, unmount } = render(<HighlightedEditor text={source} headers={[]} className="replay-editor"
+      onChange={() => {}} />);
+    const textarea = container.querySelector('textarea')!;
+    expect(container.querySelector('pre')?.textContent).toBe(`${textarea.value}\n`);
+    unmount();
+  }
 });
