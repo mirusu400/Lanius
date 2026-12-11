@@ -13,6 +13,7 @@
 import type { HttpMode } from './api/types';
 
 export const SHARED_REQUEST_PREFIX = 'lanius:replay:v1:';
+const HEX_REQUEST_PREFIX = 'lanius:replay:v2:';
 
 /** Generous for a request body, small enough to decode without stalling. */
 const MAX_SHARED_LENGTH = 32 * 1024 * 1024;
@@ -22,6 +23,7 @@ const HTTP_MODES: readonly HttpMode[] = ['auto', 'http1.0', 'http1.1', 'http2'];
 export interface SharedRequest {
   url: string;
   text: string;
+  bodyHex?: string | null;
   httpMode: HttpMode | null;
   title?: string;
 }
@@ -47,7 +49,9 @@ export function encodeSharedRequest(request: SharedRequest): string {
   const payload: Record<string, unknown> = { url: request.url, text: request.text };
   if (request.httpMode) payload.httpMode = request.httpMode;
   if (request.title) payload.title = request.title;
-  return SHARED_REQUEST_PREFIX + toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  if (request.bodyHex != null) payload.bodyHex = request.bodyHex;
+  const prefix = request.bodyHex == null ? SHARED_REQUEST_PREFIX : HEX_REQUEST_PREFIX;
+  return prefix + toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
 }
 
 /** The request in a shared line, or null when the text is not one.
@@ -58,8 +62,10 @@ export function encodeSharedRequest(request: SharedRequest): string {
 export function decodeSharedRequest(input: string): SharedRequest | null {
   if (input.length > MAX_SHARED_LENGTH) return null;
   const trimmed = input.trim();
-  if (!trimmed.toLowerCase().startsWith(SHARED_REQUEST_PREFIX)) return null;
-  const encoded = trimmed.slice(SHARED_REQUEST_PREFIX.length).replace(/\s+/g, '');
+  const lower = trimmed.toLowerCase();
+  const prefix = [SHARED_REQUEST_PREFIX, HEX_REQUEST_PREFIX].find((value) => lower.startsWith(value));
+  if (!prefix) return null;
+  const encoded = trimmed.slice(prefix.length).replace(/\s+/g, '');
   if (!encoded || !/^[A-Za-z0-9\-_+/]+=*$/.test(encoded)) return null;
 
   let parsed: unknown;
@@ -71,13 +77,17 @@ export function decodeSharedRequest(input: string): SharedRequest | null {
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
 
-  const { url, text, httpMode, title } = parsed as Record<string, unknown>;
+  const { url, text, httpMode, title, bodyHex } = parsed as Record<string, unknown>;
   if (typeof url !== 'string' || !/^https?:\/\/[^\s]+$/i.test(url)) return null;
   if (typeof text !== 'string' || !text.trim()) return null;
   if (httpMode != null && !HTTP_MODES.includes(httpMode as HttpMode)) return null;
   if (title != null && typeof title !== 'string') return null;
 
   const request: SharedRequest = { url, text, httpMode: (httpMode as HttpMode | undefined) ?? null };
+  if (prefix === HEX_REQUEST_PREFIX) {
+    if (typeof bodyHex !== 'string') return null;
+    request.bodyHex = bodyHex;
+  }
   const cleanTitle = typeof title === 'string' ? title.trim().slice(0, MAX_TITLE_LENGTH) : '';
   if (cleanTitle) request.title = cleanTitle;
   return request;

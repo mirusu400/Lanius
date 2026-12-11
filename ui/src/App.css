@@ -1346,6 +1346,19 @@ pre.body,
   flex: 1;
 }
 
+.request-editor-notice {
+  margin: 0;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.replay-hex-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 /* Scrolls on its own so a hex dump does not stretch the pane. */
 .request-editor-view {
   flex: 1;

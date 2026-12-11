@@ -43,6 +43,7 @@ export function useRequestShare() {
       ...emptyTab(),
       url: shared.url,
       text: shared.text,
+      bodyHex: shared.bodyHex,
       httpMode: shared.httpMode,
       title: shared.title ?? requestLineTitle(shared.text) ?? t('replay.importedTitle'),
     });

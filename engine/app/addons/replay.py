@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -16,6 +17,7 @@ from urllib.parse import urlsplit
 from mitmproxy import http
 from mitmproxy.addons.clientplayback import ReplayHandler
 from mitmproxy.connection import Client, Server
+from mitmproxy.net.http.validate import validate_headers
 from mitmproxy.options import Options
 
 from ..http_protocol import REPLAY_MODE, HttpMode, project_mode, validate_mode
@@ -33,18 +35,17 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 30.0
 LOCAL_CLIENT = ("127.0.0.1", 0)
+MAX_HEX_BODY_BYTES = 256 * 1024
+_HTTP_TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9a-zA-Z]+")
 
 
 class ReplayError(Exception):
     """Invalid replay request (mapped to HTTP 4xx)."""
 
 
-def _wire_body(
-    body: str | bytes, headers: list[list[str]] | None, encode_content_body: bool,
+def encode_replay_body(
+    body: str, headers: list[list[str]] | None, encode_content_body: bool,
 ) -> bytes:
-    if isinstance(body, bytes):
-        return body
-
     # Encode with the charset this request declares, not always UTF-8:
     # sending UTF-8 bytes to an EUC-KR endpoint delivers mojibake.
     content_type = next(
@@ -106,7 +107,9 @@ def build_flow(
         if len(item) != 2:
             raise ReplayError(f"invalid header entry: {item!r}")
 
-    body_bytes = _wire_body(body, headers, encode_content_body)
+    body_bytes = (
+        body if isinstance(body, bytes) else encode_replay_body(body, headers, encode_content_body)
+    )
     flow.request = http.Request.make(method.upper(), url, body_bytes)
     flow.request.path = path
     flow.request.http_version = {"HTTP/2": "HTTP/2.0", "HTTP/3.0": "HTTP/3"}.get(http_version, http_version)
@@ -128,6 +131,40 @@ def build_flow(
         flow.request.headers["content-length"] = str(len(raw))
     elif "content-length" in flow.request.headers:
         flow.request.headers["content-length"] = "0"
+    return flow
+
+
+def build_hex_flow(
+    *, url: str, method: str, headers: list[list[str]], body_hex: str, http_version: str,
+) -> http.HTTPFlow:
+    """Send edited body bytes in a length-delimited HTTP request."""
+    if len(body_hex) % 2 or re.search(r"[^0-9a-fA-F]", body_hex):
+        raise ReplayError("request body must contain complete hex bytes")
+    if not _HTTP_TOKEN.fullmatch(method) or method.upper() == "CONNECT":
+        raise ReplayError("invalid method for a hex body")
+    if not re.fullmatch(r"[!-~]+", url):
+        raise ReplayError("hex body requests require a valid ASCII URL")
+
+    framed_headers: list[list[str]] = []
+    for item in headers:
+        if len(item) != 2:
+            raise ReplayError("invalid header entry")
+        name, value = item
+        if not _HTTP_TOKEN.fullmatch(name) or re.search(r"[^\t\x20-\x7e]", value):
+            raise ReplayError("hex body requests require valid ASCII headers")
+        if name.lower() not in {
+            "content-length", "transfer-encoding", "trailer", "connection", "proxy-connection",
+        }:
+            framed_headers.append(item)
+
+    try:
+        flow = build_flow(
+            url=url, method=method, headers=framed_headers, body=bytes.fromhex(body_hex),
+            http_version=http_version,
+        )
+        validate_headers(flow.request)
+    except ValueError as exc:
+        raise ReplayError(str(exc)) from exc
     return flow
 
 

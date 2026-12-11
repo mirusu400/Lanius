@@ -28,10 +28,14 @@ export interface ReplayResponse {
   truncated?: number;
 }
 
-export interface ReplaySnapshot {
+export interface ReplayRequestDraft {
   httpMode?: HttpMode | null;
   url: string;
   text: string;
+  bodyHex?: string | null;
+}
+
+export interface ReplaySnapshot extends ReplayRequestDraft {
   response: ReplayResponse | null;
   error: Message | null;
 }
@@ -40,17 +44,10 @@ export interface ReplayHistoryEntry extends ReplaySnapshot {
   sentAt: number;
 }
 
-export interface ReplayTab {
-  httpMode?: HttpMode | null;
+export interface ReplayTab extends ReplaySnapshot {
   id: string;
   title: string;
-  url: string;
-  text: string;
-  response: ReplayResponse | null;
   sending: boolean;
-  // A message rather than a sentence: these tabs are saved to the project
-  // and restored later, possibly in another language.
-  error: Message | null;
   /** Sent request/response pairs, stored with the project workspace. */
   history?: ReplayHistoryEntry[];
   /** Null means the editable draft is shown; a number selects a sent pair. */
@@ -63,7 +60,10 @@ export interface ReplayTab {
 export const REPLAY_HISTORY_LIMIT = 50;
 
 export function replaySnapshot(tab: ReplayTab): ReplaySnapshot {
-  return { url: tab.url, text: tab.text, httpMode: tab.httpMode ?? null, response: tab.response, error: tab.error };
+  return {
+    url: tab.url, text: tab.text, bodyHex: tab.bodyHex ?? null, httpMode: tab.httpMode ?? null,
+    response: tab.response, error: tab.error,
+  };
 }
 
 export function canStepReplayHistory(tab: ReplayTab, step: -1 | 1): boolean {
@@ -80,15 +80,23 @@ export interface SendPayload {
   method: string;
   headers: [string, string][];
   body: string;
+  body_hex?: string;
 }
 
-export interface ReplayRedirectRequest {
-  /** Origin shown in Replay's target field. */
-  url: string;
-  /** Complete raw request shown in the editor. */
-  text: string;
+export interface ReplayRedirectRequest extends ReplayRequestDraft {
   /** Absolute destination, used as the button tooltip. */
   destination: string;
+}
+
+export const MAX_HEX_BODY_BYTES = 256 * 1024;
+
+export function normalizeBodyHex(input: string): string {
+  const hex = input.replace(/[ \t\r\n]/g, '');
+  if (hex.length > MAX_HEX_BODY_BYTES * 2) throw new ParseError('parse.replayHexTooLarge');
+  if (hex.length % 2 !== 0 || /[^0-9a-f]/i.test(hex)) {
+    throw new ParseError('parse.replayBadHex');
+  }
+  return hex.toLowerCase();
 }
 
 export const AUTO_FOLLOW_REDIRECTS_STORAGE_KEY =
@@ -210,7 +218,9 @@ export function emptyTab(): ReplayTab {
 }
 
 /** Turn the raw editor text plus the tab origin into a send payload. */
-export function toSendPayload(url: string, text: string, httpMode?: HttpMode | null): SendPayload {
+export function toSendPayload(
+  url: string, text: string, httpMode?: HttpMode | null, bodyHex?: string | null,
+): SendPayload {
   const { method, target, headers, body, httpVersion } = parseReplayRequest(text);
 
   const base = url.replace(/\/+$/, '');
@@ -218,7 +228,8 @@ export function toSendPayload(url: string, text: string, httpMode?: HttpMode | n
     ? target
     : `${base}${target.startsWith('/') ? '' : '/'}${target}`;
 
-  return { url: absolute, method, headers, body, http_version: httpVersion, http_mode: httpMode ?? null };
+  const payload = { url: absolute, method, headers, body, http_version: httpVersion, http_mode: httpMode ?? null };
+  return bodyHex == null ? payload : { ...payload, body: '', body_hex: normalizeBodyHex(bodyHex) };
 }
 
 interface ParsedReplayRequest {
@@ -270,7 +281,7 @@ const BODY_FRAMING_HEADERS = new Set([
  * egress guard before DNS or socket creation.
  */
 export function redirectRequest(
-  source: Pick<ReplaySnapshot, 'url' | 'text'>,
+  source: ReplayRequestDraft,
   response: ReplayResponse | null,
 ): ReplayRedirectRequest | null {
   if (!response || response.status_code == null ||
@@ -326,6 +337,7 @@ export function redirectRequest(
   return {
     url: target.origin,
     text: `${head}${CRLF}${CRLF}${body}`,
+    ...(source.bodyHex == null ? {} : { bodyHex: switchToGet ? null : source.bodyHex }),
     destination: target.href,
   };
 }

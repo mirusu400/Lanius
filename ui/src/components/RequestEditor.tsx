@@ -1,20 +1,8 @@
 /** A request editor with Pretty, Raw and Hex views.
  *
- * The raw text is the request. Pretty and Hex are ways of reading it,
- * never a change to it: the bytes that go on the wire are always the
- * bytes in the raw view. Formatting used to be applied to the stored
- * text, which meant indentation was inserted into what got sent, and a
- * body checked by length, hash or signature no longer matched.
- *
- * Only Raw is editable, for the same reason. Typing into a laid-out
- * body would have to be folded back into the original, and there is no
- * honest way to do that: whitespace inside a JSON string is meaningful,
- * so the result would sometimes differ from what was typed. Switching to
- * Raw to edit is a smaller surprise than a body that changes by itself.
- *
- * Plugin views are the exception: a plugin that can reverse its own
- * rendering (re-encrypting a decrypted body, say) is asked to, and its
- * result becomes the raw text.
+ * Raw edits the source text. Pretty and the default Hex dump are previews.
+ * Replay supplies its own body editor for Hex. Reversible plugin views
+ * can apply an edited rendering back to the request text.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -62,8 +50,10 @@ export function RequestEditor({
   initialView = 'pretty',
   enableFindReplace = false,
   pluginLocation,
+  hexEditor,
+  bodyNotice,
 }: {
-  /** The raw request. Always exactly what will be sent. */
+  /** The raw request text. */
   value: string;
   onChange: (raw: string) => void;
   label: string;
@@ -85,6 +75,8 @@ export function RequestEditor({
   enableFindReplace?: boolean;
   /** Offer plugin message views, telling them where they are shown. */
   pluginLocation?: PluginMessageLocation;
+  hexEditor?: React.ReactNode;
+  bodyNotice?: string;
 }) {
   const t = useT();
   const allPluginViews = usePluginMessageViews(Boolean(pluginLocation));
@@ -96,6 +88,8 @@ export function RequestEditor({
   const pluginView = findPluginView(pluginViews, selectedView);
   // A view whose plugin was unloaded falls back to the editable text.
   const view: EditorView = isPluginViewKey(selectedView) && !pluginView ? 'raw' : selectedView;
+  const [editHex, setEditHex] = useState(false);
+  const editingHex = view === 'hex' && editHex && hexEditor != null;
   const [pluginText, setPluginText] = useState('');
   const [showLineEndings, setShowLineEndings] = useState(false);
   const [wrap, setWrap] = useState(true);
@@ -109,15 +103,16 @@ export function RequestEditor({
   const findInputRef = useRef<HTMLInputElement | null>(null);
 
   const shown = useMemo(() => {
+    if (editingHex) return '';
     if (view === 'raw') return value;
     if (view === 'pretty') return formatMessageBody(value, 'pretty');
     if (isPluginViewKey(view)) return pluginText;
     // Hex covers the whole message, headers included: when it is being
     // read at all, it is usually to find a byte the eye cannot see.
     return hexPreview(value).text;
-  }, [pluginText, value, view]);
+  }, [editingHex, pluginText, value, view]);
 
-  const truncated = view === 'hex' ? hexPreview(value).truncated : 0;
+  const truncated = view === 'hex' && !editingHex ? hexPreview(value).truncated : 0;
   const reformattable = canReformat(splitMessage(value).body);
   const headers = useMemo(() => messageHeaders(value), [value]);
   const query = searchMode ? findQuery : '';
@@ -142,7 +137,7 @@ export function RequestEditor({
   }, [searchMode]);
 
   useEffect(() => {
-    if (!enableFindReplace) return;
+    if (!enableFindReplace || editingHex) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
       const inside = target instanceof Node && !!rootRef.current?.contains(target);
@@ -157,7 +152,7 @@ export function RequestEditor({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [enableFindReplace, openSearch, searchMode]);
+  }, [editingHex, enableFindReplace, openSearch, searchMode]);
 
   useLayoutEffect(() => {
     if (!searchMode || !query || !matches.length) return;
@@ -205,7 +200,8 @@ export function RequestEditor({
   const changeView = (next: EditorView) => {
     setView(next);
     setActiveIndex(0);
-    if (searchMode === 'replace' && next !== 'raw') setSearchMode('find');
+    if (next === 'hex' && editHex && hexEditor != null) setSearchMode(null);
+    else if (searchMode === 'replace' && next !== 'raw') setSearchMode('find');
   };
 
   return (
@@ -228,7 +224,14 @@ export function RequestEditor({
           <PluginViewTabs views={pluginViews} active={view} onSelect={changeView} />
         </div>
 
-        {view !== 'raw' && !pluginView && (
+        {view === 'hex' && hexEditor != null ? (
+          <button type="button" className="link-button" onClick={() => {
+            setEditHex(!editHex);
+            setSearchMode(null);
+          }}>
+            {t(editingHex ? 'editor.viewHex' : 'editor.editHexBody')}
+          </button>
+        ) : view !== 'raw' && !pluginView && (
           // Said plainly rather than left to be discovered by typing
           // into a box that ignores you.
           <span className="muted">{t('editor.viewOnly')}</span>
@@ -260,7 +263,7 @@ export function RequestEditor({
 
         <span className="spacer" />
         {extraControls}
-        {enableFindReplace && <MessageSearchToggles
+        {enableFindReplace && !editingHex && <MessageSearchToggles
           pane={label}
           mode={searchMode}
           replace
@@ -268,6 +271,8 @@ export function RequestEditor({
           onReplace={() => openSearch('replace')}
         />}
       </div>
+
+      {bodyNotice && !editingHex && <p className="request-editor-notice muted">{bodyNotice}</p>}
 
       {searchMode && <MessageSearchBar
         pane={label}
@@ -286,7 +291,7 @@ export function RequestEditor({
         onClose={() => setSearchMode(null)}
       />}
 
-      {pluginView ? (
+      {editingHex ? hexEditor : pluginView ? (
         <PluginMessageView
           // Each document gets its own view, so a late apply cannot land in another.
           key={`${pluginView.id}:${historyKey ?? ''}`}

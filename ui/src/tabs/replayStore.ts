@@ -9,8 +9,8 @@ import {
   tabFromFlow,
   trimResponse,
   withUniqueIds,
+  type ReplayRequestDraft,
   type ReplayResponse,
-  type ReplaySnapshot,
   type ReplayTab,
 } from './replayModel';
 import { asMessage, type Message } from '../i18n/message';
@@ -126,7 +126,7 @@ export function moveReplayTab(
 }
 
 /** Editing a sent pair starts a draft; the recorded request stays immutable. */
-export function editReplayTab(id: string, patch: Partial<Pick<ReplayTab, 'url' | 'text' | 'httpMode'>>): void {
+export function editReplayTab(id: string, patch: Partial<ReplayRequestDraft>): void {
   tabs = tabs.map((tab) => {
     if (tab.id !== id) return tab;
     const edited = { ...tab, ...patch, historyIndex: null };
@@ -146,7 +146,10 @@ export function stepReplayHistory(id: string, step: -1 | 1): void {
     const draft = tab.historyIndex === null ? replaySnapshot(tab) : tab.draft ?? null;
     const snapshot = next === history.length ? draft : history[next];
     if (!snapshot) return tab;
-    return { ...tab, ...snapshot, httpMode: snapshot.httpMode ?? null, historyIndex: next === history.length ? null : next, draft };
+    return {
+      ...tab, ...snapshot, httpMode: snapshot.httpMode ?? null, bodyHex: snapshot.bodyHex ?? null,
+      historyIndex: next === history.length ? null : next, draft,
+    };
   });
   emit();
 }
@@ -154,7 +157,7 @@ export function stepReplayHistory(id: string, step: -1 | 1): void {
 /** Record the exact request and its outcome, even if the editor changed in flight. */
 export function finishReplaySend(
   id: string,
-  request: Pick<ReplaySnapshot, 'url' | 'text' | 'httpMode'>,
+  request: ReplayRequestDraft,
   startedIndex: number | null,
   response: ReplayResponse | null,
   error: Message | null,
@@ -166,6 +169,7 @@ export function finishReplaySend(
     const history = fullHistory.slice(-REPLAY_HISTORY_LIMIT);
     const stillShowingRequest = tab.url === request.url && tab.text === request.text
       && (tab.httpMode ?? null) === (request.httpMode ?? null)
+      && (tab.bodyHex ?? null) === (request.bodyHex ?? null)
       && (tab.historyIndex ?? null) === startedIndex;
     if (stillShowingRequest) {
       return {

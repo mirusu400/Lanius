@@ -45,7 +45,10 @@ beforeEach(() => {
   localStorage.removeItem(AUTO_FOLLOW_REDIRECTS_STORAGE_KEY);
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith('/api/replay/body-hex')) {
+        return { ok: true, json: async () => ({ hex: 'c7d1' }) } as Response;
+      }
       sent.push(JSON.parse(String(init?.body)));
       return {
         ok: true,
@@ -91,6 +94,43 @@ describe('ReplayTab', () => {
     expect((input as HTMLTextAreaElement).value).toContain('GET /hello');
     const raw = document.querySelector('.request-editor [role="tab"][aria-selected="true"]');
     expect(raw?.textContent).toBe(t('detail.view.raw'));
+  });
+
+  it('edits body bytes in Hex and keeps them through history and clipboard transfer', async () => {
+    const user = userEvent.setup();
+    sendToReplay(flow);
+    render(<ReplayTabView />);
+    const text = 'POST /hello HTTP/1.1\nHost: echo.test\nContent-Type: text/plain; charset=euc-kr\n\n한';
+    fireEvent.change(await screen.findByRole('textbox', { name: t('replay.request') }), {
+      target: { value: text },
+    });
+    await user.click(screen.getAllByRole('tab', { name: t('detail.view.hex') })[0]);
+    await user.click(screen.getByRole('button', { name: t('editor.editHexBody') }));
+    const hex = screen.getByRole('textbox', { name: t('replay.hexBody') }) as HTMLTextAreaElement;
+    await waitFor(() => expect(hex.value).toBe('c7 d1'));
+    expect(vi.mocked(fetch).mock.calls).toEqual(expect.arrayContaining([
+      [expect.stringContaining('/api/replay/body-hex'), expect.objectContaining({
+        body: expect.stringContaining('"body":"한"'),
+      })],
+    ]));
+
+    fireEvent.change(hex, { target: { value: 'ff 0' } });
+    await user.click(screen.getByRole('button', { name: t('replay.send') }));
+    expect(sent).toHaveLength(0);
+    expect(hex.getAttribute('aria-invalid')).toBe('true');
+
+    fireEvent.change(hex, { target: { value: 'FF 00\n80' } });
+    await user.click(screen.getByRole('button', { name: t('replay.send') }));
+    await waitFor(() => expect(getTabs()[0].history?.[0].bodyHex).toBe('FF 00\n80'));
+    expect(sent).toEqual([expect.objectContaining({ method: 'POST', body: '', body_hex: 'ff0080' })]);
+
+    await user.click(screen.getByRole('button', { name: t('replay.export') }));
+    await user.click(screen.getByRole('button', { name: t('replay.import') }));
+    await waitFor(() => expect(getTabs()).toHaveLength(2));
+    expect(getTabs()[1].bodyHex).toBe('FF 00\n80');
+    expect(editor().value).toContain('Content-Type: text/plain; charset=euc-kr');
+    fireEvent.change(editor(), { target: { value: text } });
+    expect(getTabs()[1].bodyHex).toBeNull();
   });
 
   it('shows the storage omission notice with response headers in raw and preview views', async () => {

@@ -17,6 +17,15 @@ response is capped at 256 KiB before JSON serialization. This prevents a large
 download from freezing the editor or being copied into every autosaved Replay
 snapshot.
 
+Choose **Hex > Edit body bytes** in the request editor to edit up to 256 KiB
+of body bytes.
+The editor starts with the bytes Replay would send from the current text,
+including its character encoding and any content encoding. Enter two hex
+digits per byte, with optional spaces or line breaks. **Raw** edits the
+request line and headers. Entering a new body in Raw switches back to text.
+Replay sends the edited Hex bytes as the body and computes the HTTP
+message length from them.
+
 Responses with a valid `Location` header and status 301, 302, 303, 307, or 308
 show **Follow redirect**. Each click sends one more request through the normal
 Replay path and keeps both exchanges in the tab's send history. Enable
@@ -26,14 +35,15 @@ changes methods other than GET and HEAD to GET, and 307 and 308 preserve the
 method and body. Credentials and cookies are not copied to another origin.
 The option is saved on this device and is off by default.
 
-**Copy as** reflects your edits, so the generated curl, `fetch` or Python
-`requests` code repeats exactly what you are about to send. See
+**Copy as** reflects your edits to text requests, so the generated curl,
+`fetch` or Python `requests` code follows the current draft. See
 [proxy history](proxy.md) for details.
 
 **Export** and **Import**, beside the request editor's search buttons, pass a
 request between Lanius installations as one line of text. Export copies the
 request, its target URL, HTTP version choice and tab title to the clipboard as
-`lanius:replay:v1:` followed by base64url-encoded JSON. Import reads that line
+`lanius:replay:v1:` followed by base64url-encoded JSON. Hex bodies use
+`lanius:replay:v2:`, which includes the editable bytes. Import reads that line
 from the clipboard and opens it in a new tab without sending it, so the current
 draft is never replaced. Responses and send history are not included. Both are
 also in the editor's context menu and have shortcuts under

@@ -238,6 +238,16 @@ describe('redirectRequest', () => {
     expect(permanent?.text.endsWith('data')).toBe(true);
   });
 
+  it('keeps Hex body bytes when a redirect preserves the body', () => {
+    const source = {
+      url: 'http://app.test',
+      text: 'POST /one HTTP/1.1\r\nHost: app.test\r\n\r\n',
+      bodyHex: 'FF 00',
+    };
+    expect(redirectRequest(source, redirectResponse(307, '/two'))?.bodyHex).toBe('FF 00');
+    expect(redirectRequest(source, redirectResponse(303, '/two'))?.bodyHex).toBeNull();
+  });
+
   it('ignores non-redirect statuses and unsafe destinations', () => {
     const source = { url: 'http://app.test', text: 'GET / HTTP/1.1\r\n\r\n' };
     expect(redirectRequest(source, redirectResponse(304, '/cached'))).toBeNull();

@@ -15,6 +15,7 @@ import {
   toSendPayload,
   trimResponse,
   type ReplayRedirectRequest,
+  type ReplayRequestDraft,
   type ReplayResponse,
   type ReplaySnapshot,
   type ReplayTab,
@@ -38,6 +39,7 @@ import {
 import { ContextMenu, useContextMenu } from '../components/ContextMenu';
 import { useCodegenMenu } from '../components/useCodegenMenu';
 import { RequestEditor } from '../components/RequestEditor';
+import { ReplayHexBodyEditor } from './ReplayHexBodyEditor';
 import { Split } from '../components/Split';
 import { ResponseInspector } from '../components/ResponseInspector';
 import { InspectorPanel } from '../components/InspectorPanel';
@@ -74,9 +76,7 @@ function requestUrl(tab: Pick<ReplayTab, 'url' | 'text'>): string | null {
   }
 }
 
-function redirectFor(
-  snapshot: Pick<ReplaySnapshot, 'url' | 'text' | 'response'>,
-): ReplayRedirectRequest | null {
+function redirectFor(snapshot: ReplayRequestDraft & Pick<ReplaySnapshot, 'response'>): ReplayRedirectRequest | null {
   try {
     return redirectRequest(snapshot, snapshot.response);
   } catch {
@@ -84,7 +84,7 @@ function redirectFor(
   }
 }
 
-function redirectSignature(request: Pick<ReplaySnapshot, 'url' | 'text' | 'httpMode'>): string {
+function redirectSignature(request: ReplayRequestDraft): string {
   const payload = toSendPayload(request.url, request.text, request.httpMode);
   return `${payload.method.toUpperCase()} ${payload.url}`;
 }
@@ -105,6 +105,7 @@ export function ReplayTabView() {
   useEffect(() => subscribeSelection(setActiveId), []);
 
   const active = tabs.find((t) => t.id === activeId) ?? null;
+  const hasHexBody = active?.bodyHex != null;
   const activeUrl = active ? requestUrl(active) : null;
   // Once a recorded request is edited, the response beside it is only the
   // previous result for reference. Do not offer to follow that stale response
@@ -163,7 +164,8 @@ export function ReplayTabView() {
   const exportActive = () => {
     if (!active) return;
     exportRequest({
-      url: active.url, text: active.text, httpMode: active.httpMode ?? null, title: active.title,
+      url: active.url, text: active.text, bodyHex: active.bodyHex,
+      httpMode: active.httpMode ?? null, title: active.title,
     });
   };
   const importFromClipboard = () => void importRequest();
@@ -180,7 +182,7 @@ export function ReplayTabView() {
   // Built from the text in the editor, not from the flow it came from,
   // so the code matches the request as it has been edited.
   const codegenTarget = () => {
-    if (!active) return null;
+    if (!active || hasHexBody) return null;
     try {
       const payload = toSendPayload(active.url, active.text);
       return {
@@ -198,7 +200,7 @@ export function ReplayTabView() {
   const pluginActions = usePluginActions((message) => {
     if (active) updateTab(active.id, { error: rawMsg(message) });
   });
-  const pluginMenu = active
+  const pluginMenu = active && !hasHexBody
     ? pluginActions.buildMenu(
         ['replay', 'request'],
         {
@@ -241,7 +243,9 @@ export function ReplayTabView() {
         ? (kind, target) => void addRequestScopeRule(activeUrl, kind, target)
         : undefined,
       sendToReplay: active ? sendActiveToReplay : undefined,
-      sendToFuzzer: active ? () => sendTextToFuzzer(active.url, active.text, active.httpMode) : undefined,
+      sendToFuzzer: active && !hasHexBody
+        ? () => sendTextToFuzzer(active.url, active.text, active.httpMode)
+        : undefined,
       copyAs: codegen.buildMenu(codegenTarget()),
       pluginActions: pluginMenu,
       after: [
@@ -266,6 +270,14 @@ export function ReplayTabView() {
   // A selection belongs to the request it was made in.
   const [selection, setSelection] = useInspectorSelection(exchangeRef, activeId, editorMenu.ref);
 
+  const editRequestText = (text: string) => {
+    if (!active) return;
+    editReplayTab(active.id, {
+      text,
+      bodyHex: splitMessage(text).body ? null : active.bodyHex,
+    });
+  };
+
   const applyInspected = (selected: InspectorSelection, value: string): boolean => {
     if (!active || selected.start === undefined || selected.end === undefined) return false;
     const replaced = replaceSelection(
@@ -274,7 +286,7 @@ export function ReplayTabView() {
       value,
     );
     if (!replaced) return false;
-    editReplayTab(active.id, { text: replaced.text });
+    editRequestText(replaced.text);
     const next = { text: value.replace(/\r\n/g, '\n'), start: selected.start, end: replaced.end };
     setSelection(next);
     // Show what was replaced, so the change is visible in the request.
@@ -284,7 +296,7 @@ export function ReplayTabView() {
 
   const sendChain = async (
     requestId: string,
-    initialRequest: Pick<ReplaySnapshot, 'url' | 'text' | 'httpMode'>,
+    initialRequest: ReplayRequestDraft,
     initialIndex: number | null,
     followAutomatically: boolean,
     signal: AbortSignal,
@@ -299,7 +311,7 @@ export function ReplayTabView() {
         let response: ReplayResponse;
         try {
           response = trimResponse(await sendReplayRequest(
-            toSendPayload(request.url, request.text, request.httpMode),
+            toSendPayload(request.url, request.text, request.httpMode, request.bodyHex),
             signal,
           ));
         } catch (err) {
@@ -325,6 +337,7 @@ export function ReplayTabView() {
         // with an automatically generated redirect request.
         const shown = getTabs().find((tab) => tab.id === requestId);
         if (!shown || shown.url !== request.url || shown.text !== request.text ||
+            (shown.bodyHex ?? null) !== (request.bodyHex ?? null) ||
             (shown.httpMode ?? null) !== (request.httpMode ?? null) || shown.response?.id !== response.id) break;
 
         if (redirectsFollowed >= MAX_AUTO_REDIRECTS) {
@@ -341,7 +354,9 @@ export function ReplayTabView() {
 
         seen.add(signature);
         redirectsFollowed += 1;
-        request = { url: next.url, text: next.text, httpMode: request.httpMode ?? null };
+        request = {
+          url: next.url, text: next.text, bodyHex: next.bodyHex ?? null, httpMode: request.httpMode ?? null,
+        };
         startedIndex = null;
         editReplayTab(requestId, request);
         updateTab(requestId, { sending: true, error: null });
@@ -359,13 +374,13 @@ export function ReplayTabView() {
 
   const startSend = async (
     requestId: string,
-    request: Pick<ReplaySnapshot, 'url' | 'text' | 'httpMode'>,
+    request: ReplayRequestDraft,
     startedIndex: number | null,
   ) => {
     if (sendingIds.current.has(requestId)) return;
     try {
       // Fail before changing the tab to a sending state.
-      toSendPayload(request.url, request.text, request.httpMode);
+      toSendPayload(request.url, request.text, request.httpMode, request.bodyHex);
     } catch (err) {
       updateTab(requestId, { error: errorMessage(err) });
       return;
@@ -383,14 +398,17 @@ export function ReplayTabView() {
     if (!active || active.sending) return;
     await startSend(
       active.id,
-      { url: active.url, text: active.text, httpMode: active.httpMode ?? null },
+      { url: active.url, text: active.text, bodyHex: active.bodyHex, httpMode: active.httpMode ?? null },
       active.historyIndex ?? null,
     );
   };
 
   const followRedirect = async () => {
     if (!active || active.sending || !activeRedirect) return;
-    const request = { url: activeRedirect.url, text: activeRedirect.text, httpMode: active.httpMode ?? null };
+    const request = {
+      url: activeRedirect.url, text: activeRedirect.text, bodyHex: activeRedirect.bodyHex ?? null,
+      httpMode: active.httpMode ?? null,
+    };
     editReplayTab(active.id, request);
     await startSend(active.id, request, null);
   };
@@ -399,7 +417,7 @@ export function ReplayTabView() {
   useShortcut('request.sendToReplay', sendActiveToReplay, Boolean(active));
   useShortcut('request.sendToFuzzer', () => {
     if (active) sendTextToFuzzer(active.url, active.text, active.httpMode);
-  }, Boolean(active));
+  }, Boolean(active && !hasHexBody));
   useShortcut('request.export', exportActive, Boolean(active));
   useShortcut('replay.import', importFromClipboard);
   useShortcut('replay.new', createTab);
@@ -426,8 +444,18 @@ export function ReplayTabView() {
           className="replay-editor mono"
           label={t('replay.request')}
           value={active.text}
-          onChange={(text) => editReplayTab(active.id, { text })}
-          pluginLocation="replay"
+          onChange={editRequestText}
+          pluginLocation={hasHexBody ? undefined : 'replay'}
+          bodyNotice={hasHexBody ? t('replay.hexBodyActive') : undefined}
+          hexEditor={<ReplayHexBodyEditor
+            key={active.id}
+            text={active.text}
+            bodyHex={active.bodyHex}
+            onChange={(bodyHex) => {
+              const { head, separator } = splitMessage(active.text);
+              editReplayTab(active.id, { bodyHex, text: head + (separator || '\r\n\r\n') });
+            }}
+          />}
           onContextMenu={editorMenu.open}
           initialView="raw"
           enableFindReplace

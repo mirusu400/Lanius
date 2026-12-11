@@ -27,7 +27,14 @@ from .. import __version__, charset, startup_progress
 from ..compact_progress import CompactProgress, CompactRates
 from ..addons.intercept import InterceptError
 from ..addons.match_replace import MatchReplaceError, preview as preview_match_replace
-from ..addons.replay import ReplayError, build_flow, render_raw
+from ..addons.replay import (
+    MAX_HEX_BODY_BYTES,
+    ReplayError,
+    build_flow,
+    build_hex_flow,
+    encode_replay_body,
+    render_raw,
+)
 from ..addons.websocket_proxy import WebSocketProxyError
 from ..addons.codecs import (
     ChainStep,
@@ -165,9 +172,15 @@ class ReplayRequest(BaseModel):
     method: str = "GET"
     headers: list[list[str]] = []
     body: str = ""
+    body_hex: str | None = Field(default=None, max_length=2 * MAX_HEX_BODY_BYTES)
     http_version: str = "HTTP/1.1"
     http_mode: HttpMode | None = None
     timeout: float = 30.0
+
+
+class ReplayBodyPreview(BaseModel):
+    headers: list[tuple[str, str]]
+    body: str = Field(max_length=MAX_HEX_BODY_BYTES)
 
 
 class MatchReplaceBody(BaseModel):
@@ -2499,17 +2512,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"ok": True}
 
     # --- replay (M3) ----------------------------------------------------
+    @app.post("/api/replay/body-hex")
+    async def replay_body_hex(req: ReplayBodyPreview) -> dict[str, str]:
+        try:
+            body = await asyncio.to_thread(
+                encode_replay_body, req.body, [list(h) for h in req.headers],
+                auto_decompress_enabled(store),
+            )
+        except ReplayError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if len(body) > MAX_HEX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="request body is too large for the Hex editor")
+        return {"hex": body.hex()}
+
     @app.post("/api/replay/send")
     async def replay_send(req: ReplayRequest, request: Request) -> dict[str, Any]:
         try:
-            flow = build_flow(
-                url=req.url,
-                method=req.method,
-                headers=[list(h) for h in req.headers],
-                body=req.body,
-                http_version=req.http_version,
-                encode_content_body=auto_decompress_enabled(store),
-            )
+            if req.body_hex is None:
+                flow = build_flow(
+                    url=req.url,
+                    method=req.method,
+                    headers=req.headers,
+                    body=req.body,
+                    http_version=req.http_version,
+                    encode_content_body=auto_decompress_enabled(store),
+                )
+            else:
+                if req.body:
+                    raise ReplayError("supply either a text body or a hex body")
+                flow = build_hex_flow(
+                    url=req.url,
+                    method=req.method,
+                    headers=req.headers,
+                    body_hex=req.body_hex,
+                    http_version=req.http_version,
+                )
             record = await until_disconnected(
                 request,
                 engine.replay.send(flow, timeout=req.timeout, http_mode=req.http_mode),

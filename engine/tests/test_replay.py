@@ -38,11 +38,14 @@ class Echo(BaseHTTPRequestHandler):
             return
         length = int(self.headers.get("content-length", 0))
         body = self.rfile.read(length) if length else b""
-        payload = (
-            f"{self.command} {self.path}\n"
-            f"x-probe={self.headers.get('X-Probe')}\n"
-            f"body={body.decode()}"
-        ).encode()
+        if self.path == "/binary":
+            payload = f"length={length}; body={body.hex()}".encode()
+        else:
+            payload = (
+                f"{self.command} {self.path}\n"
+                f"x-probe={self.headers.get('X-Probe')}\n"
+                f"body={body.decode()}"
+            ).encode()
         self.send_response(200 if self.path != "/missing" else 404)
         self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", str(len(payload)))
@@ -286,3 +289,34 @@ def test_content_length_is_set_for_bodies(client, echo_server) -> None:
         json={"url": f"{echo_server}/cl", "method": "POST", "body": "12345"},
     ).json()
     assert "body=12345" in data["body"]
+
+
+def test_hex_editor_preview_uses_the_replay_charset(client) -> None:
+    response = client.post(
+        "/api/replay/body-hex",
+        json={"headers": [["Content-Type", "text/plain; charset=euc-kr"]], "body": "한글"},
+    )
+    assert response.json() == {"hex": "한글".encode("euc-kr").hex()}
+
+
+def test_replay_hex_body_preserves_binary_bytes_and_recalculates_length(client, echo_server) -> None:
+    response = client.post(
+        "/api/replay/send",
+        json={
+            "url": f"{echo_server}/binary",
+            "method": "POST",
+            "headers": [["Content-Length", "1"], ["Content-Type", "application/octet-stream"]],
+            "body_hex": "00ff0d0a80",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["body"] == "length=5; body=00ff0d0a80"
+
+
+@pytest.mark.parametrize("hex_body", ["0", "xy"])
+def test_replay_rejects_invalid_hex_body(client, echo_server, hex_body: str) -> None:
+    response = client.post(
+        "/api/replay/send",
+        json={"url": f"{echo_server}/binary", "method": "POST", "body_hex": hex_body},
+    )
+    assert response.status_code == 400

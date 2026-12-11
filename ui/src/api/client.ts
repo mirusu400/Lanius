@@ -478,6 +478,18 @@ export function setHttpProtocol(mode: import('./types').HttpMode): Promise<{ mod
   return request('/api/http-protocol', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ mode }) });
 }
 
+export function getReplayBodyHex(payload: {
+  headers: [string, string][];
+  body: string;
+}, signal?: AbortSignal): Promise<{ hex: string }> {
+  return request('/api/replay/body-hex', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
 export function sendReplayRequest(payload: {
   http_mode?: import('./types').HttpMode | null;
   http_version?: string;
@@ -485,6 +497,7 @@ export function sendReplayRequest(payload: {
   method: string;
   headers: [string, string][];
   body: string;
+  body_hex?: string;
 }, signal?: AbortSignal): Promise<import('../tabs/replayModel').ReplayResponse> {
   // Aborting closes the connection; the engine then cancels the upstream request.
   return request('/api/replay/send', {
