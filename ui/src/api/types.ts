@@ -293,6 +293,8 @@ export type EngineEvent =
   | { type: 'flows.responses_removed'; data: { count: number } }
   | { type: 'search_index.changed'; data: { index_bodies: boolean } }
   | { type: 'project.imported'; data: { flows: number; scope: number; workspace: number } }
+  // This client lagged and the engine dropped this many events for it.
+  | { type: 'stream.resync'; data: { dropped: number } }
   | { type: 'intercept.paused'; data: PausedFlow }
   | { type: 'intercept.resolved'; data: { id: string; action: string } }
   | { type: 'intercept.rules'; data: InterceptRules }

@@ -403,6 +403,11 @@ function WorkspaceApp({ project, onLeave, onSaveProject }: {
     // Events missed while disconnected are recovered from the engine.
     onState: (state) => { if (state === 'open') refreshHeld(); },
     onEvent: (event) => {
+      if (event.type === 'stream.resync') {
+        // The engine dropped events this client was too slow to take.
+        refreshHeld();
+        return;
+      }
       if (event.type === 'flow.request') recordProxyActivity(event.data);
       if (event.type === 'flows.responses_removed') {
         window.dispatchEvent(new Event(RESPONSES_REMOVED));

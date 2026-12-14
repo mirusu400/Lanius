@@ -403,12 +403,50 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
     return () => window.clearInterval(id);
   }, []);
 
-  useEffect(
-    () =>
-      connectStream({
-        onState: setConnection,
+  useEffect(() => {
+    // The stream cannot replay what it missed: while disconnected, or when
+    // the engine dropped events because this client lagged. Read history
+    // and the intercept queue again so a held request is never hidden.
+    // At most once per second: a client that lags under heavy traffic must
+    // not make itself slower by reloading on every notice.
+    let resyncTimer: number | null = null;
+    let lastResync = 0;
+    const resync = () => {
+      if (resyncTimer !== null) return;
+      const wait = Math.max(0, lastResync + 1000 - Date.now());
+      resyncTimer = window.setTimeout(() => {
+        resyncTimer = null;
+        lastResync = Date.now();
+        readEngineState();
+      }, wait);
+    };
+    const readEngineState = () => {
+      void reload({ background: true });
+      getInterceptState()
+        .then((state) => {
+          if (state?.rules) setRules(state.rules);
+          const paused = state?.paused ?? [];
+          setQueue(paused);
+          const held = new Set(paused.map((item) => item.id));
+          setInterceptDrafts((prev) => Object.fromEntries(
+            Object.entries(prev).filter(([key]) => held.has(key.slice(0, key.indexOf(':')))),
+          ));
+        })
+        .catch(() => undefined);
+    };
+    let opened = false;
+    const disconnect = connectStream({
+        onState: (state) => {
+          setConnection(state);
+          if (state !== 'open') return;
+          if (opened) resync();
+          opened = true;
+        },
         onEvent: (event) => {
           switch (event.type) {
+            case 'stream.resync':
+              resync();
+              return;
             case 'project.imported':
               historyAnchor.current = undefined;
               historyCursors.current = {};
@@ -520,9 +558,12 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
               return;
           }
         },
-      }),
-    [invalidateHistoryRequest, reload],
-  );
+      });
+    return () => {
+      if (resyncTimer !== null) window.clearTimeout(resyncTimer);
+      disconnect();
+    };
+  }, [invalidateHistoryRequest, reload]);
 
   const onToggleIntercept = useCallback(
     async (patch: Partial<InterceptRules>) => {
