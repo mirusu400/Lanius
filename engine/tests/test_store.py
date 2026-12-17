@@ -973,6 +973,24 @@ def test_exit_checkpoint_does_not_wait_long_for_a_reader(tmp_path) -> None:
     store.close()
 
 
+def test_exit_checkpoint_finishes_when_a_reader_leaves_in_time(tmp_path) -> None:
+    path = tmp_path / "t.sqlite"
+    store = FlowStore(path)
+    store.upsert_many([make_record(f"held-{index}") for index in range(20)])
+    reader = sqlite3.connect(path, check_same_thread=False)
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM flows").fetchone()
+    store.upsert(make_record("newer"))
+    leave = threading.Timer(0.05, reader.close)
+    leave.start()
+    try:
+        assert store.checkpoint_for_exit() is True
+    finally:
+        leave.join()
+    assert os.path.getsize(f"{path}-wal") == 0
+    store.close()
+
+
 def test_exit_checkpoint_is_a_no_op_in_memory() -> None:
     store = FlowStore()
     assert store.checkpoint_for_exit() is True

@@ -1006,10 +1006,18 @@ class FlowStore:
         if not self._lock.acquire(timeout=self.EXIT_CHECKPOINT_WAIT_MS / 1000):
             return False
         try:
+            # Wait for readers here rather than through SQLite's busy
+            # handler: a 250 ms busy_timeout took over a second on macOS CI,
+            # which would overrun the shell's budget.
+            deadline = time.monotonic() + self.EXIT_CHECKPOINT_WAIT_MS / 1000
             previous = self._conn.execute("PRAGMA busy_timeout").fetchone()[0]
-            self._conn.execute(f"PRAGMA busy_timeout = {self.EXIT_CHECKPOINT_WAIT_MS}")
+            self._conn.execute("PRAGMA busy_timeout = 0")
             try:
-                busy, _, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                while True:
+                    busy, _, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if not busy or time.monotonic() + 0.025 > deadline:
+                        break
+                    time.sleep(0.025)
             finally:
                 self._conn.execute(f"PRAGMA busy_timeout = {int(previous)}")
         except sqlite3.Error:
