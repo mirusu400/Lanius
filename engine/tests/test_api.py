@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import socket
 import time
 import gzip
@@ -86,12 +88,36 @@ def test_prepare_stop_ends_traffic_then_saves_captures(client) -> None:
             return await _method(*args, **kwargs)
 
         setattr(owner, attribute, step)
+    checkpoint = engine.store.checkpoint_for_exit
+
+    def checkpoint_step() -> bool:
+        order.append("checkpoint")
+        return checkpoint()
+
+    engine.store.checkpoint_for_exit = checkpoint_step
 
     response = client.post("/api/prepare-stop")
     assert response.status_code == 200
     assert response.json() == {"ready": True}
-    # Nothing may be captured after the save, so traffic ends first.
-    assert order == ["fuzzer", "replay", "listeners", "save"]
+    # Nothing may be captured after the save, so traffic ends first; the
+    # checkpoint then moves what was saved into the project file itself.
+    assert order == ["fuzzer", "replay", "listeners", "save", "checkpoint"]
+
+
+def test_prepare_stop_skips_the_checkpoint_when_short_of_time(client, monkeypatch) -> None:
+    """A checkpoint the kill could cut short is not started."""
+    engine = client.app.state.engine
+    calls: list[bool] = []
+    monkeypatch.setattr(engine.store, "checkpoint_for_exit", lambda: calls.append(True) or True)
+    persist = engine.capture.persist_pending
+
+    async def slow_persist() -> None:
+        await persist()
+        await asyncio.sleep(0.35)
+
+    monkeypatch.setattr(engine.capture, "persist_pending", slow_persist)
+    assert client.post("/api/prepare-stop").status_code == 200
+    assert calls == []
 
 
 def test_prepare_stop_stops_the_upstream_helper_process(client) -> None:

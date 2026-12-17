@@ -946,8 +946,10 @@ fn request_engine_prepare_stop_at(socket: SocketAddr, token: &str) -> bool {
     let Ok(mut stream) = TcpStream::connect_timeout(&socket, Duration::from_millis(300)) else {
         return false;
     };
-    // This takes milliseconds; a slower answer means the store is stuck,
-    // and waiting longer would only delay the stop.
+    // This takes milliseconds, including the engine's WAL checkpoint, which
+    // it only starts when it can finish well inside this limit; a slower
+    // answer means the store is stuck, and waiting longer would only delay
+    // the stop.
     if stream
         .set_read_timeout(Some(Duration::from_secs(1)))
         .is_err()

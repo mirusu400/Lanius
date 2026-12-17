@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import http.client
 import os
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -124,6 +125,19 @@ def _shell_prepare_stop(port: int) -> str:
         return sock.makefile("rb").readline().decode()
 
 
+def _copy_after_kill(source: Path, destination: Path) -> None:
+    # Same Windows handle delay as below: the copy can fail for a moment.
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            shutil.copyfile(source, destination)
+            return
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
 def _read_after_kill(db_path: Path) -> tuple[set[str], str]:
     # Windows releases a killed process's file handles a moment after it
     # exits (about 50 ms here); opening the WAL database sooner fails.
@@ -158,6 +172,18 @@ def test_flushed_captures_survive_a_hard_kill(engine, target) -> None:
         socket.create_connection(("127.0.0.1", proxy_port), timeout=2).close()
     process.kill()  # no shutdown of any kind runs after this
     process.wait(10)
+
+    # Copy the project file alone before anything uses it (closing the last
+    # connection would checkpoint the -wal file into it): a project moved
+    # or backed up after Lanius closed should not depend on the file next to
+    # it. The exit checkpoint is best effort; nothing else reads here, so it
+    # completes.
+    alone = db_path.parent / "alone" / db_path.name
+    alone.parent.mkdir()
+    _copy_after_kill(db_path, alone)
+    saved_alone, integrity_alone = _read_after_kill(alone)
+    assert set(paths) <= saved_alone
+    assert integrity_alone == "ok"
 
     saved, integrity = _read_after_kill(db_path)
     assert set(paths) <= saved
