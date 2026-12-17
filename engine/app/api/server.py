@@ -848,8 +848,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         The desktop shell calls this right before it stops the engine.
         SQLite in WAL mode keeps every committed write through a hard kill;
         only the capture queue and pending raw TCP saves live in memory.
-        The proxy no longer accepts traffic afterwards; this is meant only
-        for a stop that follows at once.
+        When there is time, the log is then checkpointed into the project
+        file. The proxy no longer accepts traffic afterwards; this is meant
+        only for a stop that follows at once.
         """
         await engine.prepare_stop()
         return {"ready": True}

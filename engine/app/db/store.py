@@ -971,6 +971,54 @@ class FlowStore:
             )
         return live_bytes
 
+    # The shell gives the whole prepare-stop one second, and a checkpoint cut
+    # short by the kill would leave the main file inconsistent on its own
+    # (fine with the -wal beside it, broken if the file is copied alone).
+    # So it only runs when it is sure to finish: on a small log (about 90 ms
+    # for 16 MB on an SSD; the log is normally under 4 MB because SQLite
+    # checkpoints every 1000 pages) and after short waits for locks.
+    EXIT_CHECKPOINT_MAX_WAL_BYTES = 16 * 1024 * 1024
+    EXIT_CHECKPOINT_WAIT_MS = 250
+
+    def checkpoint_for_exit(self) -> bool:
+        """Move the write-ahead log into the main file before a hard stop.
+
+        Committed writes survive a kill either way, but until a checkpoint
+        they live in the -wal file next to the project. A project file
+        copied or moved on its own after Lanius closed would then lack its
+        latest captures. Best effort: returns False without checkpointing
+        when the log is too large or the store is busy, and False after a
+        partial checkpoint when a reader kept part of the log (SQLite copies
+        what it can, up to a commit boundary). Never raises.
+        """
+        if self.path == ":memory:":
+            return True
+        wal = Path(f"{self.path}-wal")
+        try:
+            if wal.stat().st_size > self.EXIT_CHECKPOINT_MAX_WAL_BYTES:
+                logger.info("write-ahead log too large to checkpoint before exit")
+                return False
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        # A long VACUUM or restore holds this lock; do not wait for it.
+        if not self._lock.acquire(timeout=self.EXIT_CHECKPOINT_WAIT_MS / 1000):
+            return False
+        try:
+            previous = self._conn.execute("PRAGMA busy_timeout").fetchone()[0]
+            self._conn.execute(f"PRAGMA busy_timeout = {self.EXIT_CHECKPOINT_WAIT_MS}")
+            try:
+                busy, _, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            finally:
+                self._conn.execute(f"PRAGMA busy_timeout = {int(previous)}")
+        except sqlite3.Error:
+            logger.warning("could not checkpoint the project before exit", exc_info=True)
+            return False
+        finally:
+            self._lock.release()
+        return not busy
+
     def _compact_checkpoint(self) -> None:
         busy, _, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         if busy:
