@@ -7,6 +7,7 @@ images. So deleting has to actually shrink the file, not just hide rows.
 
 from __future__ import annotations
 
+import logging
 import socket
 import time
 
@@ -266,3 +267,75 @@ class TestDiskSpace:
         store.reclaim_space()
         after = db.stat().st_size
         assert after < before / 4
+
+
+class TestSpaceNotReclaimed:
+    """Deleting commits before the space is reclaimed. When the vacuum
+    cannot run, the rows are gone all the same, and the answer and the
+    events must say so rather than report a failure."""
+
+    @pytest.fixture(autouse=True)
+    def reclaim_must_fail(self, caplog):
+        # Each case must really take the failed-reclaim path, not pass
+        # because the vacuum happened to succeed.
+        with caplog.at_level(logging.WARNING, logger="app.api.server"):
+            yield
+        assert any(
+            "could not reclaim their space" in record.getMessage()
+            for record in caplog.get_records("call")
+        )
+
+    @pytest.fixture()
+    def published(self, client, monkeypatch) -> list[str]:
+        events: list[str] = []
+        broker = client.app.state.broker
+        original = broker.publish
+
+        def record(kind, data):
+            events.append(kind)
+            return original(kind, data)
+
+        monkeypatch.setattr(broker, "publish", record)
+        return events
+
+    @pytest.fixture()
+    def no_disk_space(self, client, monkeypatch) -> None:
+        store = client.app.state.store
+        original = store._vacuum_space
+
+        def nearly_full(conn):
+            live, _ = original(conn)
+            return live, 0
+
+        monkeypatch.setattr(store, "_vacuum_space", nearly_full)
+
+    def test_a_delete_on_a_nearly_full_disk(self, client, published, no_disk_space) -> None:
+        response = client.post("/api/flows/delete", json={"ids": ["1"]})
+        assert response.status_code == 200
+        assert response.json() == {"deleted": 1}
+        assert "1" not in ids(client)
+        assert "flows.deleted" in published
+
+    def test_a_delete_while_a_reader_holds_the_log(self, client, published) -> None:
+        import sqlite3
+
+        store = client.app.state.store
+        # Give up on the reader quickly rather than after the default 5 s.
+        store._conn.execute("PRAGMA busy_timeout = 100")
+        reader = sqlite3.connect(store.path)
+        try:
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM flows").fetchone()
+            response = client.post("/api/flows/delete", json={"host": "b.test"})
+        finally:
+            reader.close()
+        assert response.status_code == 200
+        assert response.json() == {"deleted": 1}
+        assert "6" not in ids(client)
+        assert "flows.deleted" in published
+
+    def test_clearing_on_a_nearly_full_disk(self, client, published, no_disk_space) -> None:
+        response = client.delete("/api/flows")
+        assert response.status_code == 200
+        assert ids(client) == set()
+        assert "flows.cleared" in published
