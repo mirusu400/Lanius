@@ -9,7 +9,11 @@ from __future__ import annotations
 
 import logging
 import socket
+import sqlite3
+import threading
 import time
+
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -272,7 +276,27 @@ class TestDiskSpace:
 class TestSpaceNotReclaimed:
     """Deleting commits before the space is reclaimed. When the vacuum
     cannot run, the rows are gone all the same, and the answer and the
-    events must say so rather than report a failure."""
+    events must say so rather than report a failure.
+
+    Only a project from before incremental vacuum still runs the full
+    vacuum on delete, so these use one."""
+
+    @pytest.fixture()
+    def client(self, tmp_path):
+        legacy = sqlite3.connect(tmp_path / "f.sqlite")
+        legacy.execute("PRAGMA journal_mode=WAL")
+        legacy.close()
+        settings = Settings(
+            proxy_port=free_port(),
+            api_port=free_port(),
+            data_dir=tmp_path,
+            db_path=tmp_path / "f.sqlite",
+            confdir=tmp_path / "mitm",
+        )
+        with TestClient(create_app(settings), base_url="http://127.0.0.1") as c:
+            assert c.app.state.store._conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 0
+            seed(c)
+            yield c
 
     @pytest.fixture(autouse=True)
     def reclaim_must_fail(self, caplog):
@@ -317,8 +341,6 @@ class TestSpaceNotReclaimed:
         assert "flows.deleted" in published
 
     def test_a_delete_while_a_reader_holds_the_log(self, client, published) -> None:
-        import sqlite3
-
         store = client.app.state.store
         # Give up on the reader quickly rather than after the default 5 s.
         store._conn.execute("PRAGMA busy_timeout = 100")
@@ -339,3 +361,202 @@ class TestSpaceNotReclaimed:
         assert response.status_code == 200
         assert ids(client) == set()
         assert "flows.cleared" in published
+
+
+def _big_project(store: FlowStore, count: int = 40) -> None:
+    blob = b"x" * 200_000
+    for i in range(count):
+        store.upsert(
+            FlowRecord(
+                id=str(i),
+                method="GET",
+                host="a.test",
+                path=f"/f{i}.png",
+                started_at=time.time(),
+                response_body=blob,
+            )
+        )
+
+
+class TestIncrementalRelease:
+    """A delete hands its pages back in short steps instead of rebuilding
+    the whole database under the write lock, which stopped capture for
+    over a minute on a large project."""
+
+    def test_a_new_project_uses_incremental_vacuum(self, tmp_path) -> None:
+        store = FlowStore(tmp_path / "new.sqlite")
+        assert store._conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
+        store.close()
+
+    def test_a_delete_still_shrinks_the_file(self, tmp_path) -> None:
+        db = tmp_path / "big.sqlite"
+        store = FlowStore(db)
+        _big_project(store)
+        before = db.stat().st_size
+        store.delete([str(i) for i in range(40)])
+        store.release_deleted_space()
+        assert db.stat().st_size < before / 4
+        assert store._conn.execute("PRAGMA freelist_count").fetchone()[0] == 0
+        store.close()
+
+    def test_the_pages_go_back_in_short_steps(self, tmp_path, monkeypatch) -> None:
+        store = FlowStore(tmp_path / "big.sqlite")
+        _big_project(store)
+        store.delete([str(i) for i in range(40)])
+        monkeypatch.setattr(FlowStore, "RELEASE_PAGES_PER_STEP", 64)
+        free = store._conn.execute("PRAGMA freelist_count").fetchone()[0]
+        statements: list[str] = []
+        store._conn.set_trace_callback(statements.append)
+        store.release_deleted_space()
+        store._conn.set_trace_callback(None)
+        steps = [s for s in statements if "incremental_vacuum" in s]
+        assert len(steps) == -(-free // 64) > 1
+        assert not any(s.strip().upper() == "VACUUM" for s in statements)
+        store.close()
+
+    def test_a_reader_does_not_hold_up_the_delete(self, tmp_path) -> None:
+        db = tmp_path / "big.sqlite"
+        store = FlowStore(db)
+        _big_project(store)
+        before = db.stat().st_size
+        store.delete([str(i) for i in range(40)])
+        reader = sqlite3.connect(db)
+        try:
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM flows").fetchone()
+            started = time.monotonic()
+            store.release_deleted_space()
+            # Waiting on the reader would take the 5 s busy timeout.
+            assert time.monotonic() - started < 3.0
+        finally:
+            reader.close()
+        # The file is cut once a checkpoint can copy everything back.
+        store._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        assert db.stat().st_size < before / 4
+        store.close()
+
+    def test_capture_writes_get_in_between_steps(self, tmp_path, monkeypatch) -> None:
+        store = FlowStore(tmp_path / "big.sqlite")
+        _big_project(store)
+        store.delete([str(i) for i in range(40)])
+        # Enough steps that the loop runs well past a few capture writes.
+        monkeypatch.setattr(FlowStore, "RELEASE_PAGES_PER_STEP", 64)
+        stepping = threading.Event()
+        store._conn.set_trace_callback(
+            lambda sql: "incremental_vacuum" in sql and stepping.set()
+        )
+        release = threading.Thread(target=store.release_deleted_space)
+        release.start()
+        try:
+            assert stepping.wait(10)
+            # The lock is not fair, so one write can get in by luck. Several
+            # in a row only get in if the loop lets go between steps.
+            for i in range(5):
+                store.upsert(
+                    FlowRecord(
+                        id=f"live{i}", method="GET", host="b.test", path="/",
+                        started_at=time.time(),
+                    )
+                )
+            assert release.is_alive(), "the writes waited for the whole release"
+        finally:
+            release.join(60)
+            store._conn.set_trace_callback(None)
+        assert all(store.get(f"live{i}") is not None for i in range(5))
+        store.close()
+
+    def test_the_log_is_cut_afterwards(self, tmp_path) -> None:
+        db = tmp_path / "big.sqlite"
+        store = FlowStore(db)
+        _big_project(store)
+        store.delete([str(i) for i in range(40)])
+        store.release_deleted_space()
+        wal = Path(f"{db}-wal")
+        assert not wal.exists() or wal.stat().st_size == 0
+        store.close()
+
+    def test_the_log_is_cut_once_a_reader_leaves(self, tmp_path) -> None:
+        db = tmp_path / "big.sqlite"
+        store = FlowStore(db)
+        _big_project(store)
+        store.delete([str(i) for i in range(40)])
+        reader = sqlite3.connect(db)
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM flows").fetchone()
+        tries: list[str] = []
+
+        def leave_on_second_try(sql: str) -> None:
+            if "wal_checkpoint(TRUNCATE)" in sql:
+                tries.append(sql)
+                if len(tries) == 2:
+                    reader.close()
+
+        store._conn.set_trace_callback(leave_on_second_try)
+        try:
+            store.release_deleted_space()
+        finally:
+            store._conn.set_trace_callback(None)
+            reader.close()
+        assert len(tries) == 2
+        wal = Path(f"{db}-wal")
+        assert not wal.exists() or wal.stat().st_size == 0
+        store.close()
+
+    def test_an_older_project_is_converted_by_its_first_delete(self, tmp_path) -> None:
+        db = tmp_path / "old.sqlite"
+        legacy = sqlite3.connect(db)
+        legacy.execute("PRAGMA journal_mode=WAL")
+        legacy.close()
+        store = FlowStore(db)
+        _big_project(store)
+        assert store._conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 0
+        store._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        before = db.stat().st_size
+        store.delete(["0"])
+        store.release_deleted_space()
+        assert store._conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
+        assert db.stat().st_size < before
+        store.close()
+
+    def test_compact_converts_an_older_project(self, tmp_path) -> None:
+        db = tmp_path / "old.sqlite"
+        legacy = sqlite3.connect(db)
+        legacy.execute("PRAGMA journal_mode=WAL")
+        legacy.close()
+        store = FlowStore(db)
+        _big_project(store, 4)
+        store.reclaim_space()
+        assert store._conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
+        store.close()
+
+    def test_an_in_memory_project(self) -> None:
+        store = FlowStore()
+        _big_project(store, 4)
+        store.delete(["0", "1"])
+        store.release_deleted_space()
+        assert store.get("2") is not None
+        store.close()
+
+    def test_through_the_api(self, client) -> None:
+        store = client.app.state.store
+        _big_project(store)
+        db = Path(store.path)
+        before = db.stat().st_size
+        response = client.post("/api/flows/delete", json={"host": "a.test"})
+        assert response.status_code == 200
+        assert db.stat().st_size < before / 4
+
+    def test_a_failed_release_still_answers(self, client, monkeypatch, caplog) -> None:
+        store = client.app.state.store
+        _big_project(store, 2)
+
+        def locked() -> None:
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(store, "release_deleted_space", locked)
+        with caplog.at_level(logging.WARNING, logger="app.api.server"):
+            response = client.post("/api/flows/delete", json={"ids": ["0"]})
+        assert response.status_code == 200
+        assert response.json() == {"deleted": 1}
+        assert store.get("0") is None
+        assert "could not reclaim" in caplog.text
