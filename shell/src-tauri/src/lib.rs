@@ -1522,6 +1522,48 @@ fn end_project(engine: &EngineProcess, session: &ProjectSession) {
     }
 }
 
+/// Stop the project on its way out without freezing the window.
+///
+/// When the engine does not answer, stopping it waits for prepare-stop's
+/// connect and read timeouts (about 1.3 s), plus the SIGTERM grace on Unix,
+/// and on the main thread that would freeze the window. The window is
+/// hidden at once, the stop runs elsewhere, and the exit is requested again
+/// when it is done.
+fn stop_project_then_exit(app: &tauri::AppHandle, code: i32) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    fn stop_and_exit(app: &tauri::AppHandle, code: i32) {
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            end_project(
+                &app.state::<EngineProcess>(),
+                &app.state::<ProjectSession>(),
+            );
+        }));
+        if stopped.is_err() {
+            log::error!("could not stop the project on exit");
+        }
+        app.state::<ShutdownState>()
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .exit_cleanup_done();
+        app.exit(code);
+    }
+
+    // A project that is still starting holds the project lock until its
+    // engine is up, so this can take a while; say so in the log.
+    log::info!("stopping the project before exit");
+    let worker = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("exit-cleanup".into())
+        .spawn(move || stop_and_exit(&worker, code));
+    if let Err(err) = spawned {
+        log::warn!("stopping the project on the main thread: {err}");
+        stop_and_exit(app, code);
+    }
+}
+
 #[tauri::command]
 fn close_project(engine: State<'_, EngineProcess>, session: State<'_, ProjectSession>) {
     end_project(&engine, &session);
@@ -1986,14 +2028,31 @@ pub fn run() {
                     .lock()
                     .expect("shutdown lock")
                     .approved;
-                if approved
-                    || code == Some(tauri::RESTART_EXIT_CODE)
-                    || app.get_webview_window("main").is_none()
-                {
+                if code == Some(tauri::RESTART_EXIT_CODE) {
+                    // A restart cannot be held. The updater stops the
+                    // project before it asks for one, so this is quick.
                     end_project(
                         &app.state::<EngineProcess>(),
                         &app.state::<ProjectSession>(),
                     );
+                } else if approved || app.get_webview_window("main").is_none() {
+                    let step = app
+                        .state::<ShutdownState>()
+                        .0
+                        .lock()
+                        .expect("shutdown lock")
+                        .begin_exit_cleanup();
+                    match step {
+                        shutdown::ExitCleanup::Start => {
+                            api.prevent_exit();
+                            stop_project_then_exit(app, code.unwrap_or(0));
+                        }
+                        shutdown::ExitCleanup::Wait => api.prevent_exit(),
+                        shutdown::ExitCleanup::Done => end_project(
+                            &app.state::<EngineProcess>(),
+                            &app.state::<ProjectSession>(),
+                        ),
+                    }
                 } else {
                     api.prevent_exit();
                     request_app_close(app);

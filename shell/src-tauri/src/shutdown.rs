@@ -48,7 +48,21 @@ pub struct Shutdown {
     requested_at: Option<Instant>,
     confirming: bool,
     finishing: bool,
+    exit_cleanup: ExitCleanup,
     pub approved: bool,
+}
+
+/// What an approved exit request should do about stopping the project.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExitCleanup {
+    /// Nothing has stopped the project on the way out yet: stop it off the
+    /// main thread and ask to exit again afterwards.
+    #[default]
+    Start,
+    /// That stop is still running; it asks to exit when it is done.
+    Wait,
+    /// The project is stopped; let the app exit.
+    Done,
 }
 
 impl Shutdown {
@@ -76,7 +90,9 @@ impl Shutdown {
 
     pub fn ready(&mut self) -> bool {
         self.ui_ready = true;
-        self.requested && !self.finishing
+        // Once the app is stopping on its way out the window is hidden;
+        // a reloaded page must not bring it back with a save prompt.
+        self.requested && !self.finishing && self.exit_cleanup == ExitCleanup::Start
     }
 
     pub fn hold_for_confirmation(&mut self) {
@@ -105,6 +121,21 @@ impl Shutdown {
 
     pub fn finish_failed(&mut self) {
         self.finishing = false;
+    }
+
+    /// Called for each approved exit request. Stopping the engine can take
+    /// over a second when it does not answer, which must not freeze the
+    /// window, so the first request starts that stop elsewhere and is held.
+    pub fn begin_exit_cleanup(&mut self) -> ExitCleanup {
+        let step = self.exit_cleanup;
+        if step == ExitCleanup::Start {
+            self.exit_cleanup = ExitCleanup::Wait;
+        }
+        step
+    }
+
+    pub fn exit_cleanup_done(&mut self) {
+        self.exit_cleanup = ExitCleanup::Done;
     }
 }
 
@@ -160,6 +191,25 @@ mod tests {
         shutdown.request();
         shutdown.begin_finish().unwrap();
         assert!(!shutdown.force_due(Instant::now() + FORCE_AFTER * 2));
+    }
+
+    #[test]
+    fn the_project_is_stopped_once_on_the_way_out() {
+        let mut shutdown = Shutdown::default();
+        assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Start);
+        // Another exit request while that stop runs is held as well.
+        assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Wait);
+        shutdown.exit_cleanup_done();
+        assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Done);
+        assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Done);
+    }
+
+    #[test]
+    fn a_reloaded_page_does_not_reopen_the_window_on_the_way_out() {
+        let mut shutdown = Shutdown::default();
+        shutdown.request();
+        assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Start);
+        assert!(!shutdown.ready());
     }
 
     #[test]
