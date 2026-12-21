@@ -5759,16 +5759,35 @@ pre.response-preview-text {
   padding: 20px 24px;
 }
 
-/* The last section has nothing after it to divide from. */
+/* Each setting is its own panel. A hairline between long runs of text was
+   lost against the background, so the boundary is the panel's edge and
+   fill, and the gap between panels is the divider. */
+.settings-group > .settings-section > section {
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 14px;
+  padding: 18px 20px 20px;
+}
+
 .settings-group > .settings-section:last-child > section {
-  border-bottom: none;
   margin-bottom: 0;
 }
 
-.settings-group > .settings-section > section {
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 20px;
-  padding-bottom: 20px;
+/* Sub-headings inside a panel open a new block: a soft rule above them
+   separates it from the controls before. :where() keeps the specificity
+   low so headings with their own layout rules keep them. */
+.settings-body :where(section h4) {
+  border-top: 1px solid var(--border);
+  margin: 22px 0 10px;
+  padding-top: 16px;
+}
+
+/* Headings that sit in a row with controls, or that open an editor, are
+   not block dividers. */
+.settings-body :where(.tls-cipher-heading, .listener-editor, .shortcut-group) h4 {
+  border-top: none;
+  padding-top: 0;
 }
 
 .settings-body h3 {

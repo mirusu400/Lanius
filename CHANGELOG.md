@@ -11,6 +11,9 @@
   The startup screen's Advanced panel can require the token and open the
   remote listener for the session before a project opens, like the startup
   proxy listener. The endpoint list in Settings shows one address per line.
+- Settings: each setting is now its own panel, and sub-headings inside a
+  panel are separated by a rule, so long groups such as Proxy and MCP are
+  easier to scan than with a hairline between sections.
 
 ## [0.9.0] — WebSocket inspection, verified installers and safer boundaries
 
