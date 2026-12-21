@@ -380,4 +380,28 @@ describe('MCP settings', () => {
     // The token cannot be switched off underneath the open listener.
     expect((screen.getByLabelText(t('mcp.auth')) as HTMLInputElement).disabled).toBe(true);
   });
+
+  it('shows remote access as closed by Lockdown Mode and refuses to open it', async () => {
+    mcp = {
+      ...mcp,
+      remote: {
+        available: true,
+        active: false,
+        running: false,
+        blocked_by_lockdown: true,
+        host: null,
+        port: null,
+        urls: [],
+        addresses: [
+          { host: '127.0.0.1', label: 'This machine only' },
+          { host: '100.84.68.105', label: '100.84.68.105' },
+        ],
+      },
+    };
+    const user = userEvent.setup();
+    render(<McpSection />);
+    expect(await screen.findByText(t('mcp.remoteLockdown'))).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText(t('mcp.remoteBind')), '100.84.68.105');
+    expect((screen.getByLabelText(t('mcp.remoteEnable')) as HTMLInputElement).disabled).toBe(true);
+  });
 });

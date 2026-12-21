@@ -899,6 +899,8 @@ export interface McpRemoteState {
   /** Remote access is switched on (it may still have failed to bind). */
   active?: boolean;
   running?: boolean;
+  /** Lockdown Mode keeps the listener closed and refuses to open it. */
+  blocked_by_lockdown?: boolean;
   host?: string | null;
   port?: number | null;
   error?: string | null;

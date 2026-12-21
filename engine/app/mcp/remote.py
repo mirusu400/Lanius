@@ -202,13 +202,18 @@ class RemoteMcpListener:
         self._server = server
         self._task = asyncio.create_task(server.serve(sockets=[sock]), name="mcp-remote")
         self.host, self.port, self.error = host, port, None
-        # Surface an immediate failure rather than reporting "running".
-        for _ in range(50):
+        # Surface a failure rather than reporting "running": wait for uvicorn
+        # to accept, and give up if it neither starts nor stops within 5s.
+        for _ in range(250):
             if server.started or self._task.done():
                 break
             await asyncio.sleep(0.02)
-        if self._task.done():
-            self.error = "remote MCP listener stopped unexpectedly"
+        if self._task.done() or not server.started:
+            self.error = (
+                "remote MCP listener stopped unexpectedly"
+                if self._task.done() else "remote MCP listener did not start in time"
+            )
+            await self.stop(forget=False)
             raise RemoteListenerError(self.error)
         logger.warning("remote MCP listening on %s:%s", host, port)
 

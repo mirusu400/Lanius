@@ -1344,6 +1344,8 @@ const en = {
     'Reachable from other machines. Prefer a VPN address such as Tailscale over all interfaces: traffic is plain HTTP, so the token can be read on an untrusted network.',
   'mcp.remoteUrls': 'Remote endpoint',
   'mcp.remoteTokenLocked': 'Turn remote access off before removing the token.',
+  'mcp.remoteLockdown':
+    'LOCKDOWN MODE ACTIVE — remote MCP access is closed and cannot be opened. It reopens when the mode is turned off.',
   'mcp.auth': 'Require a bearer token',
   'mcp.authHelp':
     'Off by default, so local agents connect without setup. Turn it on when other people or programs on this machine should not read your capture; agents then send the token below.',
@@ -3178,6 +3180,8 @@ const ko: Catalogue = {
     '다른 컴퓨터에서 접속할 수 있습니다. 모든 인터페이스보다 Tailscale 같은 VPN 주소를 권장합니다. 평문 HTTP라서 신뢰할 수 없는 네트워크에서는 토큰이 노출될 수 있습니다.',
   'mcp.remoteUrls': '원격 엔드포인트',
   'mcp.remoteTokenLocked': '토큰을 끄려면 먼저 원격 접속을 끄세요.',
+  'mcp.remoteLockdown':
+    'LOCKDOWN MODE 활성화됨 — 원격 MCP 접속을 닫았고 열 수 없습니다. 모드를 끄면 다시 열립니다.',
   'mcp.auth': 'Bearer 토큰 요구',
   'mcp.authHelp':
     '기본은 꺼져 있어 로컬 에이전트가 별도 설정 없이 연결됩니다. 이 컴퓨터의 다른 사용자나 프로그램이 캡처를 읽지 못하게 하려면 켜세요. 에이전트는 아래 토큰을 보내야 합니다.',

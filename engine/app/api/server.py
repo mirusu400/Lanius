@@ -840,6 +840,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             result = lockdown.set_project(body.enabled)
             egress_ip.policy_changed()
             await _apply_lockdown_to_plugins(result["effective"])
+            await _apply_lockdown_to_remote_mcp(result["effective"])
             if was_scope_egress != result["scope_egress_effective"]:
                 await engine.restart_for_scope_egress()
             broker.publish("lockdown.changed", result)
@@ -1084,6 +1085,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine.scanner.reload()
         await egress_ip.reload()
         await _apply_lockdown_to_plugins(lockdown.enabled)
+        await _apply_lockdown_to_remote_mcp(lockdown.enabled)
         if lockdown.scope_egress_effective:
             await engine.restart_for_scope_egress()
         broker.publish("scope.changed", scope.as_dict())
@@ -1104,6 +1106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if prepared.settings.get(PROJECT_SETTING) == "1":
                 lockdown.set_project(True)
                 await _apply_lockdown_to_plugins(True)
+                await _apply_lockdown_to_remote_mcp(True)
             await asyncio.to_thread(
                 store.restore_database, prepared.path,
                 preserve_settings=preserve_settings,
@@ -1804,19 +1807,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"cleared": removed}
 
     async def start_saved_remote_mcp() -> None:
-        """Reopen remote MCP access the user left on. Never fatal."""
+        """Reopen remote MCP access the user left on. Never fatal.
+
+        Lockdown Mode keeps it closed: the listener hands the whole capture
+        to another machine, which is exactly what a sensitive network must
+        not see. The setting stays, so it reopens once the mode is off.
+        """
         raw = store.get_setting(MCP_REMOTE_SETTING)
         if mcp_remote is None or not raw:
             return
+        saved: Any = None
         try:
             saved = json.loads(raw)
+            if not isinstance(saved, dict):
+                raise RemoteListenerError("saved remote address is not an object")
             if not store.get_setting(MCP_AUTH_TOKEN_SETTING):
                 raise RemoteListenerError("authentication was turned off")
+            if lockdown.enabled:
+                mcp_remote.host, mcp_remote.port = str(saved["host"]), int(saved["port"])
+                mcp_remote.error = None
+                logger.warning("remote MCP listener kept closed by Lockdown Mode")
+                return
             await mcp_remote.start(str(saved["host"]), int(saved["port"]))
         except (RemoteListenerError, ValueError, KeyError, TypeError) as exc:
             mcp_remote.host = saved.get("host") if isinstance(saved, dict) else None
+            mcp_remote.port = None
             mcp_remote.error = str(exc)
             logger.warning("remote MCP listener not started: %s", exc)
+
+    async def _apply_lockdown_to_remote_mcp(locked: bool) -> None:
+        """Close the remote MCP listener under Lockdown; reopen it afterwards."""
+        if mcp_remote is None:
+            return
+        if locked:
+            if mcp_remote.running:
+                logger.warning("remote MCP listener closed by Lockdown Mode")
+            await mcp_remote.stop(forget=False)
+        elif not mcp_remote.running:
+            await start_saved_remote_mcp()
 
     def mcp_remote_state() -> dict[str, Any]:
         addresses = bindable_addresses()
@@ -1826,6 +1854,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "available": True,
             "active": store.get_setting(MCP_REMOTE_SETTING) is not None,
             "running": mcp_remote.running,
+            "blocked_by_lockdown": lockdown.enabled,
             "host": mcp_remote.host,
             "port": mcp_remote.port,
             "error": mcp_remote.error,
@@ -1904,6 +1933,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             remote = {"host": host.strip(), "port": port}
         if mcp_remote is None and remote:
             raise HTTPException(status_code=409, detail="MCP server unavailable")
+        if remote:
+            # Opening the capture to another machine is product-owned network
+            # exposure; Lockdown Mode refuses it with the usual 423.
+            lockdown.require_outbound("remote MCP access")
         remote_on = bool(remote) or (
             remote is None and store.get_setting(MCP_REMOTE_SETTING) is not None
         )

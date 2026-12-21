@@ -63,7 +63,7 @@ export function McpSection() {
     refresh();
     const disconnect = connectStream({
       onEvent: (event) => {
-        if (event.type === 'mcp.tools_changed') refresh();
+        if (event.type === 'mcp.tools_changed' || event.type === 'lockdown.changed') refresh();
       },
       onState: (connection) => { if (connection === 'open') refresh(); },
     });
@@ -170,6 +170,7 @@ export function McpSection() {
 
   const remote = state.remote;
   const remoteActive = Boolean(remote?.active);
+  const remoteLocked = Boolean(remote?.blocked_by_lockdown);
   const remoteAddresses = bindChoices(remote?.addresses);
   const remoteDirty = remoteHost !== (remote?.host ?? '')
     || remotePort !== String(remote?.port ?? '');
@@ -344,13 +345,14 @@ export function McpSection() {
             <div className="mcp-remote">
               <h4>{t('mcp.remoteHeading')}</h4>
               <p className="muted">{t('mcp.remoteHelp')}</p>
+              {remoteLocked && <p className="lockdown-active">{t('mcp.remoteLockdown')}</p>}
               <div className="settings-row">
                 <label htmlFor="mcp-remote">
                   <input
                     id="mcp-remote"
                     type="checkbox"
                     checked={remoteActive}
-                    disabled={busy || (!remoteActive && !remoteHost)}
+                    disabled={busy || (!remoteActive && (!remoteHost || remoteLocked))}
                     onChange={(event) => void changeRemote(event.target.checked
                       ? { host: remoteHost, port: Number(remotePort) }
                       : false)}
@@ -381,7 +383,7 @@ export function McpSection() {
                 {remoteActive && (
                   <button
                     type="button"
-                    disabled={busy || !remoteHost || !remoteDirty}
+                    disabled={busy || !remoteHost || !remoteDirty || remoteLocked}
                     onClick={() => void changeRemote({ host: remoteHost, port: Number(remotePort) })}
                   >
                     {t('mcp.remoteApply')}
@@ -391,7 +393,7 @@ export function McpSection() {
               {remoteHost && !isLoopback(remoteHost) && (
                 <p className="banner warn">{t('mcp.remoteExposed')}</p>
               )}
-              {remoteActive && (
+              {remoteActive && !remoteLocked && (
                 <p className={remote.running ? 'muted' : 'banner error'}>
                   {remote.running
                     ? t('mcp.remoteRunning')
