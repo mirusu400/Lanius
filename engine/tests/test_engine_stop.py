@@ -212,21 +212,28 @@ def test_finish_stop_leaves_a_standalone_database_with_an_open_event_stream(engi
 
 def test_finish_stop_leaves_main_file_untouched_while_another_reader_needs_wal(engine, target) -> None:
     process, api_port, proxy_port, db_path = engine
-    with contextlib.closing(sqlite3.connect(db_path)) as observer:
-        assert observer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+    with contextlib.closing(sqlite3.connect(db_path)) as setup:
+        assert setup.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+
+    # Read the main file outside our SQLite connections. Closing a raw file
+    # descriptor in this process can drop SQLite's POSIX locks on that file.
+    before_stop = db_path.read_bytes()
+    read_only = db_path.as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(read_only, uri=True)) as observer:
         _capture(proxy_port, target, "/before-reader")
         _wait_for_capture(observer, "/before-reader")
-        with contextlib.closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as reader:
+        with contextlib.closing(sqlite3.connect(read_only, uri=True)) as reader:
             reader.execute("BEGIN")
             assert reader.execute("SELECT count(*) FROM flows").fetchone() == (1,)
             _capture(proxy_port, target, "/after-reader")
             _wait_for_capture(observer, "/after-reader")
-            before_stop = db_path.read_bytes()
 
             assert _shell_stop_request(api_port).startswith("HTTP/1.1 200 ")
             assert _shell_stop_request(api_port, finish=True).startswith("HTTP/1.1 409 ")
             process.kill()
             process.wait(10)
 
-            assert db_path.read_bytes() == before_stop
-            assert _read_after_kill(db_path) == ({"/before-reader", "/after-reader"}, "ok")
+    alone = db_path.with_name("alone.sqlite")
+    _copy_after_kill(db_path, alone)
+    assert alone.read_bytes() == before_stop
+    assert _read_after_kill(db_path) == ({"/before-reader", "/after-reader"}, "ok")
