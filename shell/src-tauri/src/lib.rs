@@ -778,11 +778,20 @@ fn repo_root() -> Option<PathBuf> {
     None
 }
 
+fn require_project_start(shutdown: &ShutdownState) -> Result<(), String> {
+    if shutdown.0.lock().expect("shutdown lock").is_exiting() {
+        return Err("the app is shutting down".to_string());
+    }
+    Ok(())
+}
+
 fn start_engine(
     app: &tauri::AppHandle,
     state: &EngineProcess,
     data_dir: &std::path::Path,
 ) -> Result<(), String> {
+    let shutdown = app.state::<ShutdownState>();
+    require_project_start(&shutdown)?;
     // Reusing another engine would silently put this project's traffic into
     // that engine's database. Make the port conflict visible instead.
     if port_open(api_port()) {
@@ -856,7 +865,7 @@ fn start_engine(
 
     let progress = app.state::<Arc<StartupProgress>>().inner().clone();
     progress.begin("launching");
-    let result = spawn_and_wait(command, state, &progress);
+    let result = spawn_and_wait(command, state, &progress, &shutdown);
     progress.finish();
     result
 }
@@ -865,6 +874,7 @@ fn spawn_and_wait(
     mut command: Command,
     state: &EngineProcess,
     progress: &Arc<StartupProgress>,
+    shutdown: &ShutdownState,
 ) -> Result<(), String> {
     match command.spawn() {
         Ok(mut child) => {
@@ -884,6 +894,10 @@ fn spawn_and_wait(
             }
             *state.0.lock().expect("engine lock") = Some(child);
             loop {
+                if let Err(err) = require_project_start(shutdown) {
+                    stop_engine(state);
+                    return Err(err);
+                }
                 if port_open(api_port()) {
                     log::info!("engine ready on {}", api_port());
                     return Ok(());
@@ -1041,13 +1055,19 @@ fn install_signal_handlers(handle: tauri::AppHandle) {
     });
 }
 
-/// Where the frontend should talk to the engine.
-#[tauri::command]
-fn engine_info(state: State<'_, EngineProcess>) -> EngineInfo {
+fn local_engine_info(state: &EngineProcess) -> EngineInfo {
     EngineInfo {
         managed: state.0.lock().expect("engine lock").is_some(),
         ..EngineInfo::local()
     }
+}
+
+/// Where the frontend should talk to the engine.
+#[tauri::command]
+async fn engine_info(app: tauri::AppHandle) -> Result<EngineInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || local_engine_info(&app.state::<EngineProcess>()))
+        .await
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -1271,7 +1291,7 @@ fn change_api_port(port: u16, app: &tauri::AppHandle) -> Result<EngineInfo, Stri
     }
     let old_port = api_port();
     if port == old_port {
-        return Ok(engine_info(engine));
+        return Ok(local_engine_info(&engine));
     }
     if port_open(port) {
         return Err(format!("port {port} is already in use"));
@@ -1313,7 +1333,7 @@ fn change_api_port(port: u16, app: &tauri::AppHandle) -> Result<EngineInfo, Stri
             });
         }
     }
-    Ok(engine_info(engine))
+    Ok(local_engine_info(&engine))
 }
 
 fn begin_project<F>(
@@ -1326,6 +1346,7 @@ where
     F: FnOnce() -> Result<projects::Project, String>,
 {
     let mut active = session.0.lock().expect("project lock");
+    require_project_start(&app.state::<ShutdownState>())?;
     if active.is_some() {
         return Err("a project is already open".to_string());
     }
@@ -1372,8 +1393,16 @@ fn delete_project(id: String, session: State<'_, ProjectSession>) -> Result<(), 
 }
 
 #[tauri::command]
-fn current_project(session: State<'_, ProjectSession>) -> Option<projects::Project> {
-    session.0.lock().expect("project lock").clone()
+async fn current_project(app: tauri::AppHandle) -> Result<Option<projects::Project>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<ProjectSession>()
+            .0
+            .lock()
+            .expect("project lock")
+            .clone()
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 /// Start a project off the main thread. Opening a large project takes
@@ -1526,9 +1555,50 @@ fn end_project(engine: &EngineProcess, session: &ProjectSession) {
     }
 }
 
+/// Hide the window and stop the project without blocking the event loop.
+fn stop_project_then_exit(app: &tauri::AppHandle, code: i32) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    fn stop_and_exit(app: &tauri::AppHandle, code: i32) {
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            end_project(
+                &app.state::<EngineProcess>(),
+                &app.state::<ProjectSession>(),
+            );
+        }));
+        if stopped.is_err() {
+            log::error!("could not stop the project on exit");
+        }
+        app.state::<ShutdownState>()
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .exit_cleanup_done();
+        app.exit(code);
+    }
+
+    log::info!("stopping the project before exit");
+    let worker = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("exit-cleanup".into())
+        .spawn(move || stop_and_exit(&worker, code));
+    if let Err(err) = spawned {
+        log::warn!("stopping the project on the main thread: {err}");
+        stop_and_exit(app, code);
+    }
+}
+
 #[tauri::command]
-fn close_project(engine: State<'_, EngineProcess>, session: State<'_, ProjectSession>) {
-    end_project(&engine, &session);
+async fn close_project(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        end_project(
+            &app.state::<EngineProcess>(),
+            &app.state::<ProjectSession>(),
+        );
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 fn notify_close_requested(window: &tauri::WebviewWindow) -> Result<(), String> {
@@ -1624,13 +1694,16 @@ async fn finish_close(app: tauri::AppHandle) -> Result<(), String> {
             .lock()
             .expect("shutdown lock")
             .finish_failed();
+        if app.get_webview_window("main").is_none() {
+            app.exit(0);
+        }
         return Err(err.to_string());
     }
     app.state::<ShutdownState>()
         .0
         .lock()
         .expect("shutdown lock")
-        .approved = true;
+        .exit_cleanup_done();
     app.exit(0);
     Ok(())
 }
@@ -1959,26 +2032,13 @@ pub fn run() {
             install_signal_handlers(app.handle().clone());
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. }
-                if !window
-                    .state::<ShutdownState>()
-                    .0
-                    .lock()
-                    .expect("shutdown lock")
-                    .approved =>
-            {
-                api.prevent_close();
-                request_app_close(window.app_handle());
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    request_app_close(window.app_handle());
+                }
             }
-            tauri::WindowEvent::CloseRequested { .. } => {}
-            tauri::WindowEvent::Destroyed => {
-                end_project(
-                    &window.state::<EngineProcess>(),
-                    &window.state::<ProjectSession>(),
-                );
-            }
-            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building lanius")
@@ -1990,14 +2050,28 @@ pub fn run() {
                     .lock()
                     .expect("shutdown lock")
                     .approved;
-                if approved
-                    || code == Some(tauri::RESTART_EXIT_CODE)
-                    || app.get_webview_window("main").is_none()
-                {
+                if code == Some(tauri::RESTART_EXIT_CODE) {
+                    // A restart cannot be held. The updater stops the
+                    // project before it asks for one, so this is quick.
                     end_project(
                         &app.state::<EngineProcess>(),
                         &app.state::<ProjectSession>(),
                     );
+                } else if approved || app.get_webview_window("main").is_none() {
+                    let step = app
+                        .state::<ShutdownState>()
+                        .0
+                        .lock()
+                        .expect("shutdown lock")
+                        .begin_exit_cleanup();
+                    match step {
+                        shutdown::ExitCleanup::Start => {
+                            api.prevent_exit();
+                            stop_project_then_exit(app, code.unwrap_or(0));
+                        }
+                        shutdown::ExitCleanup::Wait => api.prevent_exit(),
+                        shutdown::ExitCleanup::Done => {}
+                    }
                 } else {
                     api.prevent_exit();
                     request_app_close(app);
