@@ -1,5 +1,5 @@
 /** The Updates section: is there a newer build than this one? */
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,7 +8,7 @@ import { UpdatesSection } from './settings/UpdatesSection';
 import type { UpdateCheck } from '../api/client';
 import { renderWithI18n, t } from '../test-utils';
 import { resetUpdates, runCheck } from '../updates';
-import { LOCKDOWN_BLOCKED } from '../lockdownEvents';
+import { LOCKDOWN_BLOCKED, notifyLockdownChanged } from '../lockdownEvents';
 
 const nightly = {
   channel: 'nightly' as const,
@@ -43,18 +43,25 @@ const base: UpdateCheck = {
   download_url: nightly.url,
 };
 
-function mockCheck(overrides: Partial<UpdateCheck> = {}) {
-  // Only the update check is answered: the whole app is rendered in the
-  // title bar tests, and handing every other screen this body would be
-  // answering questions nobody asked.
+function mockCheck(overrides: Partial<UpdateCheck> = {}, options: {
+  error?: string;
+  lockdown?: () => boolean;
+} = {}) {
   const fetcher = vi.fn(async (url: string) => {
+    if (String(url).endsWith('/api/lockdown')) {
+      return {
+        ok: true,
+        status: 200,
+        url,
+        json: async () => ({ effective: options.lockdown?.() ?? false }),
+      };
+    }
     if (!String(url).includes('/api/updates')) throw new Error('not mocked');
     return {
-      ok: true,
-      status: 200,
-      statusText: 'OK',
+      ok: !options.error,
+      status: options.error ? 502 : 200,
       url,
-      json: async () => ({ ...base, ...overrides }),
+      json: async () => options.error ? { detail: options.error } : { ...base, ...overrides },
     };
   });
   vi.stubGlobal('fetch', fetcher as unknown as typeof fetch);
@@ -99,12 +106,17 @@ function mockShell(handlers: Record<string, () => unknown> = {}) {
 }
 
 describe('UpdatesSection', () => {
-  it('says nothing until asked', async () => {
+  it('shows manual downloads before checking without an outbound call', async () => {
     // Checking is an outbound call, and this tool is often run where
     // nothing should leave the machine.
     const fetcher = mockCheck();
     renderWithI18n(<UpdatesSection />);
     expect(await screen.findByText(t('updates.never'))).toBeTruthy();
+    const manual = within(screen.getByRole('region', { name: t('updates.manualSection') }));
+    expect(manual.getByRole('link', { name: t('updates.channelStable') }).getAttribute('href'))
+      .toBe('https://github.com/mirusu400/Lanius/releases/latest');
+    expect(manual.getByRole('link', { name: t('updates.channelNightly') }).getAttribute('href'))
+      .toBe(nightly.url);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -155,6 +167,20 @@ describe('UpdatesSection', () => {
     expect(
       await screen.findByText(t('updates.failed', { message: 'offline' })),
     ).toBeTruthy();
+  });
+
+  it('keeps macOS downloads and the terminal updater available when rate limited', async () => {
+    mockShell({ supports_terminal_update: () => true });
+    const message = 'GitHub rate limit reached; try again later';
+    mockCheck({}, { error: message });
+    renderWithI18n(<UpdatesSection />);
+    await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
+    expect(await screen.findByText(t('updates.failed', { message }))).toBeTruthy();
+    const manual = within(screen.getByRole('region', { name: t('updates.manualSection') }));
+    expect(manual.getByText(t('updates.manualDownloadHelp'))).toBeTruthy();
+    expect(manual.getByRole('link', { name: t('updates.channelStable') })).toBeTruthy();
+    expect(manual.getByRole('link', { name: t('updates.channelNightly') })).toBeTruthy();
+    expect(await manual.findByRole('button', { name: t('updates.copyCommand') })).toBeTruthy();
   });
 
   it('shows both streams, since the newest of each is worth knowing', async () => {
@@ -217,14 +243,12 @@ describe('installing from inside the app', () => {
     expect(screen.queryByRole('button', { name: t('updates.copyCommand') })).toBeNull();
   });
 
-  it('copies the one-line updater for a Debian installation', async () => {
+  it('copies the one-line updater for a Debian installation before checking', async () => {
     const invoke = mockShell({
-      supports_linux_manual_update: () => true,
-      update_check: () => { throw new Error('in-app updates require an AppImage on Linux'); },
+      supports_terminal_update: () => true,
     });
     mockCheck();
     renderWithI18n(<UpdatesSection />);
-    await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
     const copy = await screen.findByRole('button', { name: t('updates.copyCommand') });
     expect(screen.getByText(manualCommand)).toBeTruthy();
     expect(screen.queryByRole('button', { name: t('updates.install') })).toBeNull();
@@ -234,32 +258,45 @@ describe('installing from inside the app', () => {
     );
   });
 
-  it('offers to replace the running AppImage if an in-app install fails', async () => {
+  it('offers a Linux manual update alongside in-app installation and after failure', async () => {
     mockShell({
-      supports_linux_manual_update: () => true,
+      supports_terminal_update: () => true,
       update_install: () => { throw new Error('update failed'); },
     });
     mockCheck();
     renderWithI18n(<UpdatesSection />);
     await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
     const install = await screen.findByRole('button', { name: t('updates.install') });
-    expect(screen.queryByRole('button', { name: t('updates.copyCommand') })).toBeNull();
+    await screen.findByRole('button', { name: t('updates.copyCommand') });
     await userEvent.click(install);
+    await screen.findByText(t('updates.installFailed', { message: 'update failed' }));
     await screen.findByRole('button', { name: t('updates.copyCommand') });
     expect(screen.getByText(manualCommand)).toBeTruthy();
   });
 
-  it('uses the release link when a different update channel is selected', async () => {
-    const invoke = mockShell({
-      supports_linux_manual_update: () => true,
+  it('identifies the Linux command as updating the installed channel', async () => {
+    mockShell({
+      supports_terminal_update: () => true,
       update_check: () => null,
     });
     mockCheck({ channel: 'stable', latest: { ...nightly, channel: 'stable' } });
     renderWithI18n(<UpdatesSection />);
     await userEvent.selectOptions(screen.getByLabelText(t('updates.channel')), 'stable');
     await screen.findByText(t('updates.download'));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith('supports_linux_manual_update'));
+    await screen.findByRole('button', { name: t('updates.copyCommand') });
+    expect(screen.getByText(t('updates.manualHelp'))).toBeTruthy();
+  });
+
+  it('hides the terminal command when Lockdown Mode is enabled', async () => {
+    let lockdown = false;
+    mockShell({ supports_terminal_update: () => true });
+    mockCheck({}, { lockdown: () => lockdown });
+    renderWithI18n(<UpdatesSection />);
+    await screen.findByRole('button', { name: t('updates.copyCommand') });
+    lockdown = true;
+    act(() => notifyLockdownChanged());
     expect(screen.queryByRole('button', { name: t('updates.copyCommand') })).toBeNull();
+    expect(screen.getByRole('region', { name: t('updates.manualSection') })).toBeTruthy();
   });
 
   it('asks the shell to install it', async () => {
@@ -308,7 +345,7 @@ describe('installing from inside the app', () => {
     const blocked = vi.fn();
     window.addEventListener(LOCKDOWN_BLOCKED, blocked);
     mockShell({
-      supports_linux_manual_update: () => true,
+      supports_terminal_update: () => true,
       update_check: () => {
         throw new Error('LOCKDOWN_STATUS_UNAVAILABLE: engine did not answer');
       },
@@ -372,7 +409,7 @@ describe('installing from inside the app', () => {
     const blocked = vi.fn();
     window.addEventListener(LOCKDOWN_BLOCKED, blocked);
     mockShell({
-      supports_linux_manual_update: () => true,
+      supports_terminal_update: () => true,
       update_install: () => {
         throw new Error('LOCKDOWN_STATUS_UNAVAILABLE');
       },

@@ -1867,16 +1867,20 @@ pub struct UpdateProgressReport {
     pub total: Option<u64>,
 }
 
-/// Whether the Linux terminal updater supports this installation.
+/// Whether the terminal updater supports this installation.
 #[tauri::command]
-fn supports_linux_manual_update() -> bool {
+fn supports_terminal_update() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::current_exe().is_ok_and(|path| path.ends_with("Lanius.app/Contents/MacOS/lanius"))
+    }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         use tauri::utils::{config::BundleType, platform::bundle_type};
 
         matches!(bundle_type(), Some(BundleType::Deb | BundleType::AppImage))
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))))]
     {
         false
     }
@@ -2061,7 +2065,7 @@ pub fn run() {
             finish_close,
             screenshot::capture_current_window,
             screenshot::capture_current_window_png,
-            supports_linux_manual_update,
+            supports_terminal_update,
             update_check,
             update_install,
             update_progress

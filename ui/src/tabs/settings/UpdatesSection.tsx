@@ -22,7 +22,8 @@ import {
   desktopUpdateCheck,
   desktopUpdateInstall,
   desktopUpdateProgress,
-  supportsLinuxManualUpdate,
+  getLockdown,
+  supportsTerminalUpdate,
   type UpdateChannel,
   type UpdateCheck,
   type UpdateOffer,
@@ -30,6 +31,7 @@ import {
 } from '../../api/client';
 import { copyTextToClipboard } from '../../clipboard';
 import { ExternalLink } from '../../components/ExternalLink';
+import { LOCKDOWN_CHANGED } from '../../lockdownEvents';
 import { flushAutosaves } from '../autosave';
 import { useSettingsToast } from '../../components/useSettingsToast';
 
@@ -88,7 +90,7 @@ export function UpdatesSection() {
     update: UpdateOffer | null;
     lockdown: ReturnType<typeof lockdownError>;
   } | null>(null);
-  const [linuxManualUpdate, setLinuxManualUpdate] = useState(false);
+  const [terminalUpdateAllowed, setTerminalUpdateAllowed] = useState(false);
 
   // The startup check may land while this screen is open, and the
   // timestamp lives in storage rather than in the result.
@@ -113,13 +115,23 @@ export function UpdatesSection() {
   }, [desktop, available, result]);
 
   useEffect(() => {
-    if (!desktop || !available) return;
-    let live = true;
-    void supportsLinuxManualUpdate()
-      .then((supported) => { if (live) setLinuxManualUpdate(supported); })
-      .catch(() => undefined);
-    return () => { live = false; };
-  }, [desktop, available]);
+    if (!desktop) return;
+    let revision = 0;
+    const refresh = () => {
+      const request = ++revision;
+      setTerminalUpdateAllowed(false);
+      void supportsTerminalUpdate()
+        .then(async (supported) => supported && (await getLockdown()).effective === false)
+        .then((allowed) => { if (request === revision) setTerminalUpdateAllowed(allowed); })
+        .catch(() => undefined);
+    };
+    refresh();
+    window.addEventListener(LOCKDOWN_CHANGED, refresh);
+    return () => {
+      revision++;
+      window.removeEventListener(LOCKDOWN_CHANGED, refresh);
+    };
+  }, [desktop]);
 
   const chooseChannel = (next: UpdateChannel | 'auto') => {
     setChannel(next);
@@ -180,12 +192,8 @@ export function UpdatesSection() {
   const checkedOffer = offer?.checked === result ? offer : null;
   const matchingOffer = checkedOffer?.update;
   const matchingError = installError?.checked === result ? installError : null;
-  const release = result?.current.release;
-  const installedChannel = !release || release.startsWith('nightly') ? 'nightly' : 'stable';
-  const canUpdateManually = linuxManualUpdate && checkedOffer && !checkedOffer.lockdown
-    && result?.channel === installedChannel
-    && !busy && !error && !installing && (channel === 'auto' || channel === result?.channel)
-    && (!matchingOffer || matchingError?.allowManual);
+  const showTerminalUpdater = terminalUpdateAllowed && !installing && !checkedOffer?.lockdown
+    && (matchingError?.allowManual ?? true);
   const verdict = () => {
     if (!result) return null;
     if (available) {
@@ -210,15 +218,6 @@ export function UpdatesSection() {
             <div className="banner error">
               {t('updates.installFailed', { message: matchingError.message })}
             </div>
-          )}
-          {canUpdateManually && (
-            <>
-              <p className="muted">{t('updates.manualHelp')}</p>
-              <pre className="mono settings-code"><code>{MANUAL_UPDATE_COMMAND}</code></pre>
-              <button type="button" onClick={() => copyTextToClipboard(MANUAL_UPDATE_COMMAND, t('menu.copied'))}>
-                {t('updates.copyCommand')}
-              </button>
-            </>
           )}
         </>
       );
@@ -285,10 +284,26 @@ export function UpdatesSection() {
             ? t('updates.lastChecked', { when: new Date(checkedAt).toLocaleString() })
             : t('updates.never')}
         </span>
-        <ExternalLink href={RELEASES}>
-          {t('updates.allReleases')}
-        </ExternalLink>
       </div>
+
+      <section aria-labelledby="manual-updates-heading">
+        <h4 id="manual-updates-heading">{t('updates.manualSection')}</h4>
+        <p className="muted">{t('updates.manualDownloadHelp')}</p>
+        <div className="settings-row">
+          <ExternalLink href={`${RELEASES}/latest`}>{t('updates.channelStable')}</ExternalLink>
+          <ExternalLink href={`${RELEASES}/tag/nightly`}>{t('updates.channelNightly')}</ExternalLink>
+          <ExternalLink href={RELEASES}>{t('updates.allReleases')}</ExternalLink>
+        </div>
+        {showTerminalUpdater && (
+          <>
+            <p className="muted">{t('updates.manualHelp')}</p>
+            <pre className="mono settings-code"><code>{MANUAL_UPDATE_COMMAND}</code></pre>
+            <button type="button" onClick={() => copyTextToClipboard(MANUAL_UPDATE_COMMAND, t('menu.copied'))}>
+              {t('updates.copyCommand')}
+            </button>
+          </>
+        )}
+      </section>
     </section>
   );
 }

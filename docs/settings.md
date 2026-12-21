@@ -294,9 +294,13 @@ where nothing should leave the machine.
 Signed builds can install themselves: **Install and restart** downloads the
 new bundle from the selected stable or nightly channel, verifies its signature,
 replaces the app and comes back up. Windows MSI and NSIS installs each receive
-their matching installer. On Linux, `.deb` installs and AppImages that cannot
-update in the app offer **Copy update command** for the installed channel.
-Close Lanius, run the command in a terminal, then reopen the app.
+their matching installer.
+
+**Manual update** links to stable and nightly downloads even when the update
+check fails. On macOS, quit Lanius, open the DMG for your Mac, and replace the
+app in Applications. **Copy update command** updates the installed channel on
+macOS and on supported Linux `.deb` and AppImage installations. Close Lanius,
+run the command in a terminal, then reopen the app.
 
 ```sh
 curl -fsSL https://lanius.app/update.sh | sh
@@ -304,6 +308,8 @@ curl -fsSL https://lanius.app/update.sh | sh
 
 The script detects the installed package and channel, verifies the download
 against the release's SHA-256 checksums, and upgrades the existing install.
+For a Mac app outside `/Applications` or `~/Applications`, set
+`LANIUS_INSTALL_DIR` to the directory containing `Lanius.app`.
 If you keep an AppImage in a custom location, the script may ask for its path.
 Use the download link to get a build from another channel. See the
 [README](https://github.com/mirusu400/Lanius#releasing-with-the-in-app-updater)

@@ -1985,8 +1985,8 @@ export function canInstallUpdates(): boolean {
   return shell() !== null;
 }
 
-export async function supportsLinuxManualUpdate(): Promise<boolean> {
-  return (await shell()?.invoke('supports_linux_manual_update')) === true;
+export async function supportsTerminalUpdate(): Promise<boolean> {
+  return (await shell()?.invoke('supports_terminal_update')) === true;
 }
 
 export async function desktopUpdateCheck(channel: UpdateChannel): Promise<UpdateOffer | null> {
