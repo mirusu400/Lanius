@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 import threading
@@ -930,3 +931,21 @@ def test_file_reader_does_not_hold_capture_write_lock(tmp_path) -> None:
         reader.join(timeout=3)
         writer.join(timeout=3)
         store.close()
+
+
+def test_close_for_exit_checkpoints_a_reused_large_wal(tmp_path) -> None:
+    path = tmp_path / "project.sqlite"
+    store = FlowStore(path)
+    wal = path.with_name("project.sqlite-wal")
+    # The large commit is automatically checkpointed. SQLite reuses its WAL
+    # allocation for the next capture, which still needs to be checkpointed.
+    store.set_workspace("large", "x" * (20 * 1024 * 1024))
+    store.upsert(make_record("latest"))
+    assert wal.stat().st_size > 16 * 1024 * 1024
+
+    assert store.close_for_exit()
+    alone = path.with_name("alone.sqlite")
+    alone.write_bytes(path.read_bytes())
+    with contextlib.closing(sqlite3.connect(alone)) as copy:
+        assert copy.execute("SELECT id FROM flows").fetchall() == [("latest",)]
+        assert copy.execute("PRAGMA integrity_check").fetchone() == ("ok",)

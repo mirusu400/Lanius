@@ -29,10 +29,9 @@ asynchronous work starts through `context.tasks.create(...)`. The host cancels
 and awaits those tasks when the plugin is disabled or reloaded.
 
 When Lanius closes, switches projects or installs an update, the engine ends
-proxy traffic, saves pending captures and then stops its process at once.
-Plugin tasks are not cancelled and mitmproxy `done` hooks do not run at that
-point, so keep state current as it changes (for example with
-`context.storage`) rather than saving it on shutdown.
+proxy traffic and saves pending captures before closing the project. Shutdown
+can fall back to stopping the process if cleanup stalls, so persist plugin
+state as it changes with `context.storage`.
 
 ## Owned registrations
 

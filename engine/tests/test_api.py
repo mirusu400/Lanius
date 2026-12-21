@@ -94,6 +94,14 @@ def test_prepare_stop_ends_traffic_then_saves_captures(client) -> None:
     assert order == ["fuzzer", "replay", "listeners", "save"]
 
 
+def test_finish_stop_requires_prepare_stop_and_is_retryable(client) -> None:
+    assert client.post("/api/finish-stop").status_code == 409
+    assert client.post("/api/prepare-stop").status_code == 200
+    assert client.post("/api/finish-stop").status_code == 204
+    assert client.post("/api/finish-stop").status_code == 204
+    assert client.get("/api/status").status_code == 503
+
+
 def test_prepare_stop_stops_the_upstream_helper_process(client) -> None:
     """An exit does not take the GOST helper with it, so it is stopped here."""
     engine = client.app.state.engine
