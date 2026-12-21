@@ -79,6 +79,24 @@ on that port.
 The token is a project setting kept on this machine. Project exports leave it
 out, and importing a project keeps the current one.
 
+## Remote access
+
+The API listener stays on loopback. To let an agent on another machine use
+MCP, open **Remote access** in **Settings > AI agents** and pick a bind
+address, the same way as for a proxy listener. Lanius then serves MCP alone
+on that address: no `/api` route exists there, the bearer token is always
+required (turning remote access on creates one, and it cannot be switched
+off while the listener is open), and requests carrying an `Origin` header
+are refused so a browser page cannot drive it. The Lanius proxy blocks
+traffic to this listener as it does for the management listener.
+
+The listener speaks plain HTTP, so the token is only as private as the
+network it crosses. Prefer a VPN address such as Tailscale over all
+interfaces. The chosen address is a local setting like the token: exports
+leave it out, and it is reopened when the project starts. Lockdown Mode keeps
+the listener closed and refuses to open it; the saved address returns when the
+mode is turned off.
+
 ## Port
 
 The API and MCP share a local port (default `12954`). Change it in

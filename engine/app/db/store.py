@@ -590,6 +590,27 @@ class FlowStore:
         with self._lock:
             self._conn.close()
 
+    def defer_checkpoint_until_close(self) -> None:
+        """Keep final runtime writes in the WAL until SQLite can close it exclusively."""
+        with self._lock:
+            self._conn.execute("PRAGMA wal_autocheckpoint=0")
+
+    def close_for_exit(self) -> bool:
+        """Close the store and report whether a standalone project file is ready."""
+        self.close()
+        if self.path == ":memory:":
+            return True
+        # SQLite checkpoints on the last close only after it obtains the
+        # exclusive database lock. A concurrent connection can leave the WAL
+        # in place without changing the main file.
+        try:
+            wal = Path(f"{Path(self.path).resolve()}-wal")
+            return wal.stat().st_size == 0
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+
     def backup_database(self) -> str:
         """Create a consistent complete SQLite snapshot without stopping capture."""
         if self.path == ":memory:":

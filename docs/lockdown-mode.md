@@ -29,7 +29,10 @@ Lockdown on but never off; only the project checkbox can disable it.
 
 Blocked product operations include GitHub update checks and installation,
 remote SecLists downloads, plugin catalogue refreshes and installs, and user
-plugins. Public-IP observation polling is also stopped before DNS or socket
+plugins. The optional remote MCP listener, which hands the capture to an
+agent on another machine, is closed while Lockdown Mode is effective and
+cannot be opened; its saved address stays in the project so it reopens when
+the mode is turned off. Public-IP observation polling is also stopped before DNS or socket
 creation, any in-flight observation is discarded, and no observation row is
 saved while Lockdown Mode is effective. Its enabled setting may remain in the
 project so polling can resume after Lockdown Mode is turned off. Plugins are

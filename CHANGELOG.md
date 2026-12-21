@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Let agents on other machines use MCP: Settings → AI agents can open an
+  MCP-only listener on a chosen bind address (picked like a proxy listener).
+  It always requires the bearer token, refuses browser requests, serves no
+  REST routes, and is kept out of reach of Proxy, Replay and upstream CONNECT
+  traffic like the main management listener. Lockdown Mode keeps it closed
+  and refuses to open it; the saved address returns when the mode is off.
+
 ## [0.9.0] — WebSocket inspection, verified installers and safer boundaries
 
 See the [v0.9.0 release notes](docs/releases/v0.9.0.md) for downloads and installation notes. Changes since v0.8.0:

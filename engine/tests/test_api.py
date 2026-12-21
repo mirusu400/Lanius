@@ -94,6 +94,14 @@ def test_prepare_stop_ends_traffic_then_saves_captures(client) -> None:
     assert order == ["fuzzer", "replay", "listeners", "save"]
 
 
+def test_finish_stop_requires_prepare_stop_and_is_retryable(client) -> None:
+    assert client.post("/api/finish-stop").status_code == 409
+    assert client.post("/api/prepare-stop").status_code == 200
+    assert client.post("/api/finish-stop").status_code == 204
+    assert client.post("/api/finish-stop").status_code == 204
+    assert client.get("/api/status").status_code == 503
+
+
 def test_prepare_stop_stops_the_upstream_helper_process(client) -> None:
     """An exit does not take the GOST helper with it, so it is stopped here."""
     engine = client.app.state.engine
@@ -2585,3 +2593,145 @@ def test_spreadsheet_preview_charges_repeated_shared_strings(client, monkeypatch
     assert client.get("/api/flows/sheet/response-preview").json()["kind"] == "spreadsheet"
     monkeypatch.setattr("app.preview.MAX_PREVIEW_BYTES", 8192)
     assert client.get("/api/flows/sheet/response-preview").json() == {"kind": "unavailable", "reason": "too_large"}
+
+
+MCP_INITIALIZE = {
+    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"},
+    },
+}
+
+
+def second_loopback_host() -> str:
+    """A loopback address other than the API's, where the OS offers one.
+
+    Linux and Windows route all of 127/8 to loopback; macOS only binds
+    127.0.0.1 unless an alias is added, so fall back to it there rather
+    than skipping the whole check.
+    """
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.2", 0))
+    except OSError:
+        return "127.0.0.1"
+    return "127.0.0.2"
+
+
+def test_remote_mcp_listener_serves_only_mcp_and_always_needs_a_token(client) -> None:
+    """Remote access is MCP alone, behind a mandatory token, never /api."""
+    import httpx
+
+    host = second_loopback_host()
+    port = free_port()
+    state = client.post("/api/mcp", json={"remote": {"host": host, "port": port}})
+    assert state.status_code == 200, state.text
+    body = state.json()
+    remote = body["remote"]
+    assert remote["running"] is True and remote["active"] is True
+    # Turning remote access on creates the token it requires.
+    assert body["auth_required"] is True
+    token = body["token"]
+    assert remote["urls"] == [f"http://{host}:{port}/mcp/mcp"]
+    assert client.app.state.store.get_setting("mcp_remote_listener") is not None
+
+    base = f"http://{host}:{port}"
+    auth = {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
+    with httpx.Client(base_url=base, timeout=5) as remote_client:
+        # The management API is simply not there.
+        assert remote_client.get("/api/mcp", headers=auth).status_code == 404
+        assert remote_client.get("/api/flows", headers=auth).status_code == 404
+        # No token, wrong token: refused.
+        assert remote_client.post("/mcp/mcp", headers=MCP_HEADERS, json=MCP_PING).status_code == 401
+        wrong = {**MCP_HEADERS, "Authorization": "Bearer nope"}
+        assert remote_client.post("/mcp/mcp", headers=wrong, json=MCP_PING).status_code == 401
+        # A browser page cannot drive it even with the token.
+        browser = {**auth, "Origin": "http://evil.example"}
+        assert remote_client.post("/mcp/mcp", headers=browser, json=MCP_PING).status_code == 403
+        # The right token gets through the MCP host guard despite a foreign Host.
+        ok = remote_client.post("/mcp/mcp", headers=auth, json=MCP_INITIALIZE)
+        assert ok.status_code == 200, ok.text
+
+    # The token cannot be dropped while the listener is open.
+    assert client.post("/api/mcp", json={"auth": False}).status_code == 409
+    # Regenerating it locks the old one out at once.
+    renewed = client.post("/api/mcp", json={"regenerate_token": True}).json()["token"]
+    with httpx.Client(base_url=base, timeout=5) as remote_client:
+        old = remote_client.post("/mcp/mcp", headers=auth, json=MCP_PING)
+        assert old.status_code == 401
+        fresh = {**MCP_HEADERS, "Authorization": f"Bearer {renewed}"}
+        assert remote_client.post("/mcp/mcp", headers=fresh, json=MCP_INITIALIZE).status_code == 200
+
+    closed = client.post("/api/mcp", json={"remote": False}).json()["remote"]
+    assert closed["running"] is False and closed["active"] is False
+    assert client.app.state.store.get_setting("mcp_remote_listener") is None
+    with pytest.raises(httpx.ConnectError):
+        httpx.post(f"{base}/mcp/mcp", headers=auth, json=MCP_PING, timeout=2)
+
+
+def test_remote_mcp_listener_rejects_bad_addresses_and_keeps_the_old_one(client) -> None:
+    port = free_port()
+    assert client.post("/api/mcp", json={"remote": {"host": "127.0.0.1", "port": port}}).status_code == 200
+    bad = client.post("/api/mcp", json={"remote": {"host": "not-an-ip", "port": free_port()}})
+    assert bad.status_code == 409
+    state = client.get("/api/mcp").json()["remote"]
+    assert state["running"] is True and state["port"] == port
+    api_port = client.app.state.settings.api_port
+    clash = client.post("/api/mcp", json={"remote": {"host": "127.0.0.1", "port": api_port}})
+    assert clash.status_code == 422
+    assert client.post("/api/mcp", json={"remote": "yes"}).status_code == 422
+
+
+def test_remote_mcp_listener_survives_a_corrupt_saved_address(tmp_path) -> None:
+    """A damaged setting must not keep the engine from starting."""
+    settings = Settings(
+        proxy_port=free_port(), api_port=free_port(), data_dir=tmp_path,
+        db_path=tmp_path / "test.sqlite", confdir=tmp_path / "mitm",
+    )
+    with (
+        mock.patch("app.proxy._local_redirector_unavailable_reason", return_value=None),
+        mock.patch("app.proxy.LOCAL_CAPTURE_SETTLE_SECONDS", 0),
+    ):
+        app = create_app(settings)
+        app.state.store.set_setting("mcp_remote_listener", "not json")
+        with TestClient(app, base_url="http://127.0.0.1") as c:
+            remote = c.get("/api/mcp").json()["remote"]
+            assert remote["active"] is True and remote["running"] is False
+            assert remote["error"]
+
+
+def test_remote_mcp_listener_is_closed_by_lockdown_mode(client) -> None:
+    """The capture must not reach another machine on a sensitive network."""
+    import httpx
+
+    port = free_port()
+    on = client.post("/api/mcp", json={"remote": {"host": "127.0.0.1", "port": port}})
+    assert on.status_code == 200, on.text
+    token = on.json()["token"]
+    auth = {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
+
+    client.put("/api/lockdown/project", json={"enabled": True}).raise_for_status()
+    remote = client.get("/api/mcp").json()["remote"]
+    assert remote["blocked_by_lockdown"] is True
+    assert remote["active"] is True and remote["running"] is False
+    # The address is remembered for when the mode is turned off again.
+    assert (remote["host"], remote["port"]) == ("127.0.0.1", port)
+    with pytest.raises(httpx.ConnectError):
+        httpx.post(f"http://127.0.0.1:{port}/mcp/mcp", headers=auth, json=MCP_PING, timeout=2)
+    # Opening (or moving) it is refused with the usual Lockdown status.
+    moved = client.post("/api/mcp", json={"remote": {"host": "127.0.0.1", "port": free_port()}})
+    assert moved.status_code == 423
+    assert moved.json()["detail"] == "LOCKDOWN_MODE_BLOCKED"
+    # Turning it off is still allowed.
+    assert client.post("/api/mcp", json={"remote": False}).status_code == 200
+    assert client.post("/api/mcp", json={"remote": {"host": "127.0.0.1", "port": port}}).status_code == 423
+
+    client.put("/api/lockdown/project", json={"enabled": False}).raise_for_status()
+    assert client.post("/api/mcp", json={"remote": {"host": "127.0.0.1", "port": port}}).status_code == 200
+    client.put("/api/lockdown/project", json={"enabled": True}).raise_for_status()
+    client.put("/api/lockdown/project", json={"enabled": False}).raise_for_status()
+    remote = client.get("/api/mcp").json()["remote"]
+    assert remote["running"] is True and remote["blocked_by_lockdown"] is False
+    with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=5) as remote_client:
+        assert remote_client.post("/mcp/mcp", headers=auth, json=MCP_INITIALIZE).status_code == 200
