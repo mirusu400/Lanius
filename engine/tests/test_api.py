@@ -2619,6 +2619,20 @@ def second_loopback_host() -> str:
     return "127.0.0.2"
 
 
+def assert_remote_mcp_unreachable(url: str, headers: dict[str, str]) -> None:
+    """No TCP peer answers at ``url`` any more.
+
+    A refused connection is the normal outcome. Windows retransmits the SYN
+    a few times after a RST before reporting refusal, so on a busy runner
+    the client's timeout wins first; either way nothing accepted the
+    connection, which is what matters here.
+    """
+    import httpx
+
+    with pytest.raises((httpx.ConnectError, httpx.ConnectTimeout)):
+        httpx.post(url, headers=headers, json=MCP_PING, timeout=2)
+
+
 def test_remote_mcp_listener_serves_only_mcp_and_always_needs_a_token(client) -> None:
     """Remote access is MCP alone, behind a mandatory token, never /api."""
     import httpx
@@ -2666,8 +2680,7 @@ def test_remote_mcp_listener_serves_only_mcp_and_always_needs_a_token(client) ->
     closed = client.post("/api/mcp", json={"remote": False}).json()["remote"]
     assert closed["running"] is False and closed["active"] is False
     assert client.app.state.store.get_setting("mcp_remote_listener") is None
-    with pytest.raises(httpx.ConnectError):
-        httpx.post(f"{base}/mcp/mcp", headers=auth, json=MCP_PING, timeout=2)
+    assert_remote_mcp_unreachable(f"{base}/mcp/mcp", auth)
 
 
 def test_remote_mcp_listener_rejects_bad_addresses_and_keeps_the_old_one(client) -> None:
@@ -2717,8 +2730,7 @@ def test_remote_mcp_listener_is_closed_by_lockdown_mode(client) -> None:
     assert remote["active"] is True and remote["running"] is False
     # The address is remembered for when the mode is turned off again.
     assert (remote["host"], remote["port"]) == ("127.0.0.1", port)
-    with pytest.raises(httpx.ConnectError):
-        httpx.post(f"http://127.0.0.1:{port}/mcp/mcp", headers=auth, json=MCP_PING, timeout=2)
+    assert_remote_mcp_unreachable(f"http://127.0.0.1:{port}/mcp/mcp", auth)
     # Opening (or moving) it is refused with the usual Lockdown status.
     moved = client.post("/api/mcp", json={"remote": {"host": "127.0.0.1", "port": free_port()}})
     assert moved.status_code == 423
