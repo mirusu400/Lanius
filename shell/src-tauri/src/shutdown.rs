@@ -66,9 +66,13 @@ pub enum ExitCleanup {
 }
 
 impl Shutdown {
+    pub fn is_exiting(&self) -> bool {
+        self.approved || self.finishing || self.exit_cleanup != ExitCleanup::Start
+    }
+
     /// A request made during startup is delivered when the UI registers.
     pub fn request(&mut self) -> bool {
-        if self.requested {
+        if self.requested || self.is_exiting() {
             return false;
         }
         self.requested = true;
@@ -81,7 +85,7 @@ impl Shutdown {
     /// leave the window impossible to close.
     pub fn force_due(&self, now: Instant) -> bool {
         self.requested
-            && !self.finishing
+            && !self.is_exiting()
             && !self.confirming
             && self
                 .requested_at
@@ -92,17 +96,17 @@ impl Shutdown {
         self.ui_ready = true;
         // Once the app is stopping on its way out the window is hidden;
         // a reloaded page must not bring it back with a save prompt.
-        self.requested && !self.finishing && self.exit_cleanup == ExitCleanup::Start
+        self.requested && !self.is_exiting()
     }
 
     pub fn hold_for_confirmation(&mut self) {
-        if self.requested && !self.finishing {
+        if self.requested && !self.is_exiting() {
             self.confirming = true;
         }
     }
 
     pub fn cancel(&mut self) -> Result<(), String> {
-        if self.finishing {
+        if self.is_exiting() {
             return Err("the engine is already shutting down".to_string());
         }
         self.requested = false;
@@ -112,7 +116,7 @@ impl Shutdown {
     }
 
     pub fn begin_finish(&mut self) -> Result<(), String> {
-        if !self.requested || self.finishing {
+        if !self.requested || self.is_exiting() {
             return Err("no pending close request".to_string());
         }
         self.finishing = true;
@@ -127,14 +131,18 @@ impl Shutdown {
     /// over a second when it does not answer, which must not freeze the
     /// window, so the first request starts that stop elsewhere and is held.
     pub fn begin_exit_cleanup(&mut self) -> ExitCleanup {
-        let step = self.exit_cleanup;
-        if step == ExitCleanup::Start {
-            self.exit_cleanup = ExitCleanup::Wait;
+        match self.exit_cleanup {
+            ExitCleanup::Start if self.finishing => ExitCleanup::Wait,
+            ExitCleanup::Start => {
+                self.exit_cleanup = ExitCleanup::Wait;
+                ExitCleanup::Start
+            }
+            step => step,
         }
-        step
     }
 
     pub fn exit_cleanup_done(&mut self) {
+        self.approved = true;
         self.exit_cleanup = ExitCleanup::Done;
     }
 }
@@ -210,6 +218,37 @@ mod tests {
         shutdown.request();
         assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Start);
         assert!(!shutdown.ready());
+        assert!(!shutdown.request());
+        assert!(shutdown.cancel().is_err());
+        assert!(shutdown.begin_finish().is_err());
+        assert!(!shutdown.force_due(Instant::now() + FORCE_AFTER * 2));
+        assert!(shutdown.is_exiting());
+        shutdown.exit_cleanup_done();
+        assert!(shutdown.is_exiting());
+    }
+
+    #[test]
+    fn an_exit_request_waits_for_normal_close_cleanup() {
+        let mut shutdown = Shutdown::default();
+        shutdown.request();
+        assert!(!shutdown.is_exiting());
+        shutdown.begin_finish().unwrap();
+        assert!(shutdown.is_exiting());
+        assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Wait);
+        shutdown.exit_cleanup_done();
+        assert!(shutdown.approved);
+        assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Done);
+    }
+
+    #[test]
+    fn a_failed_normal_close_allows_fallback_cleanup() {
+        let mut shutdown = Shutdown::default();
+        shutdown.request();
+        shutdown.begin_finish().unwrap();
+        assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Wait);
+        shutdown.finish_failed();
+        assert!(!shutdown.is_exiting());
+        assert_eq!(shutdown.begin_exit_cleanup(), ExitCleanup::Start);
     }
 
     #[test]
