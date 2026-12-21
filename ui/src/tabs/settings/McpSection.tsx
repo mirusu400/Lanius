@@ -346,6 +346,7 @@ export function McpSection() {
               <h4>{t('mcp.remoteHeading')}</h4>
               <p className="muted">{t('mcp.remoteHelp')}</p>
               {remoteLocked && <p className="lockdown-active">{t('mcp.remoteLockdown')}</p>}
+              {remote.startup_override && <p className="muted">{t('mcp.remoteStartupOverride')}</p>}
               <div className="settings-row">
                 <label htmlFor="mcp-remote">
                   <input
@@ -403,7 +404,13 @@ export function McpSection() {
               {(remote.urls?.length ?? 0) > 0 && (
                 <dl className="settings-grid mono">
                   <dt>{t('mcp.remoteUrls')}</dt>
-                  {remote.urls!.map((url) => <dd key={url}>{url}</dd>)}
+                  <dd>
+                    {/* One row per address: a bare list of <dd>s would flow
+                        into both grid columns. */}
+                    <ul className="mcp-remote-urls">
+                      {remote.urls!.map((url) => <li key={url}>{url}</li>)}
+                    </ul>
+                  </dd>
                 </dl>
               )}
             </div>

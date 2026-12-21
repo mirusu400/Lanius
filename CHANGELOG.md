@@ -8,6 +8,9 @@
   REST routes, and is kept out of reach of Proxy, Replay and upstream CONNECT
   traffic like the main management listener. Lockdown Mode keeps it closed
   and refuses to open it; the saved address returns when the mode is off.
+  The startup screen's Advanced panel can require the token and open the
+  remote listener for the session before a project opens, like the startup
+  proxy listener. The endpoint list in Settings shows one address per line.
 
 ## [0.9.0] — WebSocket inspection, verified installers and safer boundaries
 

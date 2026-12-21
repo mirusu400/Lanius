@@ -2747,3 +2747,70 @@ def test_remote_mcp_listener_is_closed_by_lockdown_mode(client) -> None:
     assert remote["running"] is True and remote["blocked_by_lockdown"] is False
     with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=5) as remote_client:
         assert remote_client.post("/mcp/mcp", headers=auth, json=MCP_INITIALIZE).status_code == 200
+
+
+def test_startup_screen_can_require_a_token_and_open_remote_mcp(tmp_path, monkeypatch) -> None:
+    """The picker's Advanced choices reach the engine as a session override."""
+    import httpx
+    from app.main import parse_args
+
+    remote_port = free_port()
+    monkeypatch.setenv("LANIUS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("LANIUS_MITM_CONFDIR", str(tmp_path / "mitm"))
+    monkeypatch.setenv("LANIUS_STARTUP_MCP_AUTH", "1")
+    monkeypatch.setenv("LANIUS_STARTUP_MCP_REMOTE_HOST", "127.0.0.1")
+    monkeypatch.setenv("LANIUS_STARTUP_MCP_REMOTE_PORT", str(remote_port))
+    settings, _, _ = parse_args(["--api-port", str(free_port()), "--proxy-port", str(free_port())])
+    assert settings.startup_mcp_auth is True
+    assert settings.startup_mcp_remote == ("127.0.0.1", remote_port)
+
+    with (
+        mock.patch("app.proxy._local_redirector_unavailable_reason", return_value=None),
+        mock.patch("app.proxy.LOCAL_CAPTURE_SETTLE_SECONDS", 0),
+    ):
+        app = create_app(settings)
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            state = client.get("/api/mcp").json()
+            assert state["auth_required"] is True and state["token"]
+            remote = state["remote"]
+            assert remote["running"] is True and remote["active"] is True
+            assert remote["startup_override"] is True
+            assert (remote["host"], remote["port"]) == ("127.0.0.1", remote_port)
+            # A session choice, like the startup proxy: nothing in the project.
+            assert app.state.store.get_setting("mcp_remote_listener") is None
+            auth = {**MCP_HEADERS, "Authorization": f"Bearer {state['token']}"}
+            ok = httpx.post(
+                f"http://127.0.0.1:{remote_port}/mcp/mcp", headers=auth, json=MCP_INITIALIZE, timeout=5,
+            )
+            assert ok.status_code == 200, ok.text
+            # Turning it off in Settings ends the override for this run.
+            closed = client.post("/api/mcp", json={"remote": False}).json()["remote"]
+            assert closed["active"] is False and closed["startup_override"] is False
+            assert_remote_mcp_unreachable(f"http://127.0.0.1:{remote_port}/mcp/mcp", auth)
+            # Picking an address in Settings is saved as usual.
+            chosen = client.post(
+                "/api/mcp", json={"remote": {"host": "127.0.0.1", "port": remote_port}},
+            ).json()["remote"]
+            assert chosen["running"] is True and chosen["startup_override"] is False
+            assert app.state.store.get_setting("mcp_remote_listener") is not None
+
+
+def test_startup_token_requirement_keeps_an_existing_token(tmp_path, monkeypatch) -> None:
+    from app.main import parse_args
+
+    monkeypatch.setenv("LANIUS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("LANIUS_MITM_CONFDIR", str(tmp_path / "mitm"))
+    monkeypatch.setenv("LANIUS_STARTUP_MCP_AUTH", "1")
+    settings, _, _ = parse_args(["--api-port", str(free_port()), "--proxy-port", str(free_port())])
+    store = FlowStore(settings.db_path)
+    store.set_setting("mcp_auth_token", "already-there")
+    store.close()
+    with (
+        mock.patch("app.proxy._local_redirector_unavailable_reason", return_value=None),
+        mock.patch("app.proxy.LOCAL_CAPTURE_SETTLE_SECONDS", 0),
+    ):
+        app = create_app(settings)
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            state = client.get("/api/mcp").json()
+            assert state["token"] == "already-there"
+            assert state["remote"]["active"] is False

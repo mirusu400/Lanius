@@ -58,6 +58,11 @@ class Settings:
     plugin_revocations: Path = None  # type: ignore[assignment]
     startup_proxy: tuple[str, int] | None = None
     disable_mcp: bool = False
+    # Startup-screen choices for MCP, set by the desktop shell for this run:
+    # make sure the project has a bearer token, and serve MCP alone on an
+    # extra address for this session (not written to the project).
+    startup_mcp_auth: bool = False
+    startup_mcp_remote: tuple[str, int] | None = None
 
     def __post_init__(self) -> None:
         if self.data_dir is None:
@@ -97,6 +102,8 @@ class Settings:
     def from_env(cls) -> "Settings":
         startup_host = os.environ.get("LANIUS_STARTUP_PROXY_HOST")
         startup_port = os.environ.get("LANIUS_STARTUP_PROXY_PORT")
+        remote_host = os.environ.get("LANIUS_STARTUP_MCP_REMOTE_HOST")
+        remote_port = os.environ.get("LANIUS_STARTUP_MCP_REMOTE_PORT")
         return cls(
             proxy_host=os.environ.get("LANIUS_PROXY_HOST", "127.0.0.1"),
             proxy_port=int(os.environ.get("LANIUS_PROXY_PORT", "8080")),
@@ -105,6 +112,10 @@ class Settings:
             api_port=int(os.environ.get("LANIUS_API_PORT", "12954")),
             api_token=os.environ.get("LANIUS_API_TOKEN", "").strip() or None,
             disable_mcp=_env_bool("LANIUS_DISABLE_MCP"),
+            startup_mcp_auth=_env_bool("LANIUS_STARTUP_MCP_AUTH"),
+            startup_mcp_remote=(
+                (remote_host, int(remote_port)) if remote_host and remote_port else None
+            ),
             log_level=os.environ.get("LANIUS_LOG_LEVEL", "info"),
             disable_plugins=_env_bool("LANIUS_DISABLE_PLUGINS"),
             plugin_dev_mode=_env_bool("LANIUS_PLUGIN_DEV_MODE"),

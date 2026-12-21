@@ -192,6 +192,8 @@ def parse_args(argv: list[str] | None = None) -> tuple[Settings, bool, str | Non
         api_port=args.api_port,
         api_token=defaults.api_token,
         disable_mcp=defaults.disable_mcp,
+        startup_mcp_auth=defaults.startup_mcp_auth,
+        startup_mcp_remote=defaults.startup_mcp_remote,
         db_path=args.db_path,
         log_level=args.log_level,
     )

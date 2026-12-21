@@ -6027,6 +6027,15 @@ pre.response-preview-text {
   word-break: break-all;
 }
 
+/* Remote MCP endpoints: one address per line inside a single grid cell. */
+.mcp-remote-urls {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .ca-downloads {
   display: flex;
   gap: 8px;

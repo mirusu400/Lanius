@@ -85,14 +85,20 @@ it('lets a user change a busy API/MCP port before opening a project', async () =
 
 it('applies a primary proxy address and disables MCP before starting a project', async () => {
   const default_proxy = { host: '127.0.0.1', port: 8080 };
-  let network: { proxy: typeof default_proxy | null; disable_mcp: boolean } = { proxy: null, disable_mcp: false };
+  let network: {
+    proxy: typeof default_proxy | null;
+    disable_mcp: boolean;
+    mcp_auth: boolean;
+    mcp_remote: typeof default_proxy | null;
+  } = { proxy: null, disable_mcp: false, mcp_auth: false, mcp_remote: null };
+  const state = () => ({ ...network, default_proxy, mcp_forced_off: false, default_mcp_remote_port: 12955 });
   const invoke = vi.fn(async (command: string, args?: { network: typeof network }) => {
     if (command === 'list_projects') return [];
     if (command === 'get_global_lockdown') return { enabled: false, forced: false };
-    if (command === 'get_startup_network') return { ...network, default_proxy, mcp_forced_off: false };
+    if (command === 'get_startup_network') return state();
     if (command === 'set_startup_network') {
       network = args!.network;
-      return { ...network, default_proxy, mcp_forced_off: false };
+      return state();
     }
     if (command === 'start_temp_project') return {
       id: 'temp', name: 'Temporary project', temporary: true,
@@ -113,11 +119,26 @@ it('applies a primary proxy address and disables MCP before starting a project',
   await user.clear(port);
   await user.type(port, '18081');
   await user.click(screen.getByRole('button', { name: t('startup.proxyApply') }));
-  await user.click(await screen.findByRole('checkbox', { name: t('startup.disableMcp') }));
+  // MCP choices: a token, and an MCP-only listener for agents elsewhere.
+  await user.click(await screen.findByRole('checkbox', { name: t('startup.mcpAuth') }));
+  await waitFor(() => expect(network.mcp_auth).toBe(true));
+  const remoteHost = screen.getByLabelText(t('startup.mcpRemoteHost'));
+  const remotePort = screen.getByLabelText(t('startup.mcpRemotePort'));
+  expect((remotePort as HTMLInputElement).value).toBe('12955');
+  await user.type(remoteHost, '100.84.68.105');
+  expect(screen.getByText(t('startup.mcpRemoteExposed'))).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: t('startup.mcpRemoteApply') }));
+  await waitFor(() => expect(network.mcp_remote).toEqual({ host: '100.84.68.105', port: 12955 }));
+  // Turning MCP off entirely leaves the MCP choices stored but inert.
+  await user.click(screen.getByRole('checkbox', { name: t('startup.disableMcp') }));
   await waitFor(() => expect(network).toEqual({
     proxy: { host: '127.0.0.2', port: 18081 },
     disable_mcp: true,
+    mcp_auth: true,
+    mcp_remote: { host: '100.84.68.105', port: 12955 },
   }));
+  expect((screen.getByRole('checkbox', { name: t('startup.mcpAuth') }) as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: t('startup.mcpRemoteReset') }) as HTMLButtonElement).disabled).toBe(false);
   await user.click(screen.getByRole('button', { name: t('startup.tempStart') }));
   await waitFor(() => expect(onOpen).toHaveBeenCalledOnce());
   const commands = invoke.mock.calls.map(([command]) => command);

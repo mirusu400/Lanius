@@ -536,6 +536,32 @@ impl StartupProxy {
     fn conflicts_with_api(&self, local_api_port: u16) -> bool {
         self.port == local_api_port && matches!(self.host.as_str(), API_HOST | "0.0.0.0" | "::")
     }
+
+    /// The address for the MCP-only remote listener. Any port but the local
+    /// API's: the engine refuses that clash whatever the host.
+    fn validate_mcp_remote(self, local_api_port: u16) -> Result<Self, String> {
+        if self.port == 0 {
+            return Err("remote MCP port must be between 1 and 65535".into());
+        }
+        if self.port == local_api_port {
+            return Err("remote MCP access cannot use the local API port".into());
+        }
+        let host = self.host.trim();
+        let host = if host.eq_ignore_ascii_case("localhost") {
+            API_HOST
+        } else {
+            host.strip_prefix('[')
+                .and_then(|address| address.strip_suffix(']'))
+                .unwrap_or(host)
+        };
+        let address = host
+            .parse::<IpAddr>()
+            .map_err(|_| "remote MCP bind address must be an IP address of this machine")?;
+        Ok(Self {
+            host: address.to_string(),
+            port: self.port,
+        })
+    }
 }
 
 fn default_startup_proxy() -> StartupProxy {
@@ -550,6 +576,12 @@ struct StartupNetworkSettings {
     proxy: Option<StartupProxy>,
     #[serde(default)]
     disable_mcp: bool,
+    /// Make sure the project has an MCP bearer token when it opens.
+    #[serde(default)]
+    mcp_auth: bool,
+    /// Serve MCP alone on this address for the session (never saved in the project).
+    #[serde(default)]
+    mcp_remote: Option<StartupProxy>,
 }
 
 impl StartupNetworkSettings {
@@ -562,6 +594,14 @@ impl StartupNetworkSettings {
         if self.disable_mcp {
             command.env("LANIUS_DISABLE_MCP", "1");
         }
+        if self.mcp_auth {
+            command.env("LANIUS_STARTUP_MCP_AUTH", "1");
+        }
+        if let Some(remote) = &self.mcp_remote {
+            command
+                .env("LANIUS_STARTUP_MCP_REMOTE_HOST", &remote.host)
+                .env("LANIUS_STARTUP_MCP_REMOTE_PORT", remote.port.to_string());
+        }
     }
 }
 
@@ -571,6 +611,10 @@ struct StartupNetworkState {
     default_proxy: StartupProxy,
     disable_mcp: bool,
     mcp_forced_off: bool,
+    mcp_auth: bool,
+    mcp_remote: Option<StartupProxy>,
+    /// A free neighbour of the API port, as the Settings page suggests.
+    default_mcp_remote_port: u16,
 }
 
 fn startup_network_state(settings: StartupNetworkSettings) -> StartupNetworkState {
@@ -580,11 +624,19 @@ fn startup_network_state(settings: StartupNetworkSettings) -> StartupNetworkStat
             "1" | "true" | "yes" | "on"
         )
     });
+    let local_api_port = api_port();
     StartupNetworkState {
         proxy: settings.proxy,
         default_proxy: default_startup_proxy(),
         disable_mcp: settings.disable_mcp,
         mcp_forced_off,
+        mcp_auth: settings.mcp_auth,
+        mcp_remote: settings.mcp_remote,
+        default_mcp_remote_port: if local_api_port < u16::MAX {
+            local_api_port + 1
+        } else {
+            local_api_port - 1
+        },
     }
 }
 
@@ -607,12 +659,18 @@ async fn set_startup_network(
             return Err("close the project before changing startup network settings".into());
         }
         let mut settings = read_desktop_settings()?;
+        let local_api_port = api_port();
         settings.startup_network = StartupNetworkSettings {
             proxy: network
                 .proxy
-                .map(|proxy| proxy.validate(api_port()))
+                .map(|proxy| proxy.validate(local_api_port))
                 .transpose()?,
             disable_mcp: network.disable_mcp,
+            mcp_auth: network.mcp_auth,
+            mcp_remote: network
+                .mcp_remote
+                .map(|remote| remote.validate_mcp_remote(local_api_port))
+                .transpose()?,
         };
         save_desktop_settings(&settings)?;
         Ok(startup_network_state(settings.startup_network))
@@ -2395,6 +2453,28 @@ mod tests {
         assert_eq!(settings.api_port, 13123);
         assert!(settings.startup_network.proxy.is_none());
         assert!(!settings.startup_network.disable_mcp);
+        assert!(!settings.startup_network.mcp_auth);
+        assert!(settings.startup_network.mcp_remote.is_none());
+    }
+
+    #[test]
+    fn startup_mcp_remote_address_is_checked_before_it_is_saved() {
+        let remote = StartupProxy {
+            host: "[100.84.68.105]".into(),
+            port: DEFAULT_API_PORT + 1,
+        };
+        let remote = remote.validate_mcp_remote(DEFAULT_API_PORT).unwrap();
+        assert_eq!(remote.host, "100.84.68.105");
+        let clash = StartupProxy {
+            host: "100.84.68.105".into(),
+            port: DEFAULT_API_PORT,
+        };
+        assert!(clash.validate_mcp_remote(DEFAULT_API_PORT).is_err());
+        let named = StartupProxy {
+            host: "my-laptop".into(),
+            port: 12955,
+        };
+        assert!(named.validate_mcp_remote(DEFAULT_API_PORT).is_err());
     }
 
     #[test]
@@ -2409,6 +2489,11 @@ mod tests {
         let network = StartupNetworkSettings {
             proxy: Some(proxy),
             disable_mcp: true,
+            mcp_auth: true,
+            mcp_remote: Some(StartupProxy {
+                host: "100.84.68.105".into(),
+                port: 12955,
+            }),
         };
         let mut command = Command::new("engine");
         network.configure_engine(&mut command);
@@ -2417,6 +2502,9 @@ mod tests {
             ("LANIUS_STARTUP_PROXY_HOST", "127.0.0.1"),
             ("LANIUS_STARTUP_PROXY_PORT", "18081"),
             ("LANIUS_DISABLE_MCP", "1"),
+            ("LANIUS_STARTUP_MCP_AUTH", "1"),
+            ("LANIUS_STARTUP_MCP_REMOTE_HOST", "100.84.68.105"),
+            ("LANIUS_STARTUP_MCP_REMOTE_PORT", "12955"),
         ] {
             assert_eq!(
                 environment

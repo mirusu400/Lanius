@@ -901,6 +901,8 @@ export interface McpRemoteState {
   running?: boolean;
   /** Lockdown Mode keeps the listener closed and refuses to open it. */
   blocked_by_lockdown?: boolean;
+  /** Chosen on the startup screen for this run; not saved in the project. */
+  startup_override?: boolean;
   host?: string | null;
   port?: number | null;
   error?: string | null;

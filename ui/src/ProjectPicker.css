@@ -194,3 +194,5 @@
 .project-picker-startup-network { margin-block: 12px; }
 .project-picker-startup-network > p { margin: 0; }
 .project-picker-startup-network .project-picker-proxy-host { width: 160px; }
+.project-picker-startup-mcp-auth { display: block; margin-top: 12px; }
+.project-picker-startup-network .banner.warn { margin-top: 8px; }

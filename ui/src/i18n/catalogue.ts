@@ -1123,6 +1123,17 @@ const en = {
   'startup.proxyReset': 'Use project listener',
   'startup.disableMcp': 'Disable MCP at startup',
   'startup.mcpForcedOff': 'LANIUS_DISABLE_MCP is set in the environment.',
+  'startup.mcpAuth': 'Require a bearer token for MCP',
+  'startup.mcpAuthHelp': 'Creates a token when the project has none. Lanius keeps an existing token.',
+  'startup.mcpRemoteHelp':
+    'Apply an address and port to serve MCP alone on it while the project is open, so an agent on another machine can connect. A token is always required there. This is not saved in the project.',
+  'startup.mcpRemoteHost': 'MCP bind address',
+  'startup.mcpRemoteHostPlaceholder': 'e.g. 100.64.0.5 (Tailscale) or 0.0.0.0',
+  'startup.mcpRemotePort': 'MCP port',
+  'startup.mcpRemoteApply': 'Apply remote MCP',
+  'startup.mcpRemoteReset': 'Use project setting',
+  'startup.mcpRemoteExposed':
+    'Reachable from other machines over plain HTTP. Prefer a VPN address over all interfaces.',
   'startup.runDoctor': 'Run Startup Doctor',
   'startup.lastOpened': 'Last opened {when}',
   'startup.projectActions': 'More actions for {name}',
@@ -1346,6 +1357,8 @@ const en = {
   'mcp.remoteTokenLocked': 'Turn remote access off before removing the token.',
   'mcp.remoteLockdown':
     'LOCKDOWN MODE ACTIVE — remote MCP access is closed and cannot be opened. It reopens when the mode is turned off.',
+  'mcp.remoteStartupOverride':
+    'Chosen on the startup screen for this session; the project itself does not store it.',
   'mcp.auth': 'Require a bearer token',
   'mcp.authHelp':
     'Off by default, so local agents connect without setup. Turn it on when other people or programs on this machine should not read your capture; agents then send the token below.',
@@ -2959,6 +2972,17 @@ const ko: Catalogue = {
   'startup.proxyReset': '프로젝트 리스너 사용',
   'startup.disableMcp': '시작할 때 MCP 비활성화',
   'startup.mcpForcedOff': '환경 변수 LANIUS_DISABLE_MCP가 설정되어 있습니다.',
+  'startup.mcpAuth': 'MCP에 Bearer 토큰 요구',
+  'startup.mcpAuthHelp': '프로젝트에 토큰이 없으면 만듭니다. 이미 있는 토큰은 그대로 둡니다.',
+  'startup.mcpRemoteHelp':
+    '주소와 포트를 적용하면 프로젝트가 열려 있는 동안 그 주소에서 MCP만 제공해 다른 컴퓨터의 에이전트가 접속할 수 있습니다. 여기서는 항상 토큰이 필요합니다. 프로젝트에는 저장되지 않습니다.',
+  'startup.mcpRemoteHost': 'MCP 바인딩 주소',
+  'startup.mcpRemoteHostPlaceholder': '예: 100.64.0.5 (Tailscale) 또는 0.0.0.0',
+  'startup.mcpRemotePort': 'MCP 포트',
+  'startup.mcpRemoteApply': '원격 MCP 적용',
+  'startup.mcpRemoteReset': '프로젝트 설정 사용',
+  'startup.mcpRemoteExposed':
+    '다른 컴퓨터에서 평문 HTTP로 접속할 수 있습니다. 모든 인터페이스보다 VPN 주소를 권장합니다.',
   'startup.runDoctor': 'Doctor 시작',
   'startup.lastOpened': '마지막으로 연 시각: {when}',
   'startup.projectActions': '{name} 추가 작업',
@@ -3182,6 +3206,8 @@ const ko: Catalogue = {
   'mcp.remoteTokenLocked': '토큰을 끄려면 먼저 원격 접속을 끄세요.',
   'mcp.remoteLockdown':
     'LOCKDOWN MODE 활성화됨 — 원격 MCP 접속을 닫았고 열 수 없습니다. 모드를 끄면 다시 열립니다.',
+  'mcp.remoteStartupOverride':
+    '시작 화면에서 이번 세션에만 적용하도록 선택한 값입니다. 프로젝트에는 저장되지 않습니다.',
   'mcp.auth': 'Bearer 토큰 요구',
   'mcp.authHelp':
     '기본은 꺼져 있어 로컬 에이전트가 별도 설정 없이 연결됩니다. 이 컴퓨터의 다른 사용자나 프로그램이 캡처를 읽지 못하게 하려면 켜세요. 에이전트는 아래 토큰을 보내야 합니다.',

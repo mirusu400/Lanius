@@ -97,6 +97,14 @@ leave it out, and it is reopened when the project starts. Lockdown Mode keeps
 the listener closed and refuses to open it; the saved address returns when the
 mode is turned off.
 
+Both can also be decided before a project opens. **Advanced** on the startup
+screen has **Require a bearer token for MCP**, which creates a token for a
+project that has none, and an **MCP bind address** and port that open the
+remote listener for the session. Like the startup proxy listener, these are
+stored in the desktop settings rather than in the project, so they apply to
+whichever project is opened next and leave the project's own remote setting
+untouched. Turning remote access off in Settings ends the session override.
+
 ## Port
 
 The API and MCP share a local port (default `12954`). Change it in

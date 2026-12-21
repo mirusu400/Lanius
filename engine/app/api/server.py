@@ -622,7 +622,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if mcp_app is not None and hasattr(mcp_app, "router"):
                 await stack.enter_async_context(mcp_app.router.lifespan_context(mcp_app))
             startup_progress.report("api")
-            await start_saved_remote_mcp()
+            await apply_startup_mcp()
             loop = asyncio.get_running_loop()
 
             def prepare_stop_from_thread(timeout: float) -> None:
@@ -1806,6 +1806,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"cleared": removed}
 
+    # The startup screen's remote address for this run only. Like the startup
+    # proxy listener it is never written to the project; it is dropped when
+    # the user turns remote access off or picks an address in Settings.
+    mcp_remote_startup: dict[str, Any] | None = (
+        {"host": settings.startup_mcp_remote[0], "port": settings.startup_mcp_remote[1]}
+        if settings.startup_mcp_remote is not None else None
+    )
+
+    def remote_mcp_target() -> dict[str, Any] | None:
+        """Where remote MCP should listen: this run's startup choice, else the project's."""
+        if mcp_remote_startup is not None:
+            return mcp_remote_startup
+        raw = store.get_setting(MCP_REMOTE_SETTING)
+        if not raw:
+            return None
+        saved = json.loads(raw)
+        if not isinstance(saved, dict):
+            raise RemoteListenerError("saved remote address is not an object")
+        return saved
+
     async def start_saved_remote_mcp() -> None:
         """Reopen remote MCP access the user left on. Never fatal.
 
@@ -1813,27 +1833,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         to another machine, which is exactly what a sensitive network must
         not see. The setting stays, so it reopens once the mode is off.
         """
-        raw = store.get_setting(MCP_REMOTE_SETTING)
-        if mcp_remote is None or not raw:
+        if mcp_remote is None:
             return
         saved: Any = None
         try:
-            saved = json.loads(raw)
-            if not isinstance(saved, dict):
-                raise RemoteListenerError("saved remote address is not an object")
+            saved = remote_mcp_target()
+            if saved is None:
+                return
+            host, port = str(saved["host"]), int(saved["port"])
+            if port == settings.api_port:
+                raise RemoteListenerError("remote MCP port must differ from the API port")
+            if mcp_remote_startup is not None and not store.get_setting(MCP_AUTH_TOKEN_SETTING):
+                # Remote access always needs a token; asking for it at startup
+                # implies one, exactly as turning it on in Settings does.
+                store.set_setting(MCP_AUTH_TOKEN_SETTING, secrets.token_urlsafe(32))
             if not store.get_setting(MCP_AUTH_TOKEN_SETTING):
                 raise RemoteListenerError("authentication was turned off")
             if lockdown.enabled:
-                mcp_remote.host, mcp_remote.port = str(saved["host"]), int(saved["port"])
+                mcp_remote.host, mcp_remote.port = host, port
                 mcp_remote.error = None
                 logger.warning("remote MCP listener kept closed by Lockdown Mode")
                 return
-            await mcp_remote.start(str(saved["host"]), int(saved["port"]))
+            await mcp_remote.start(host, port)
         except (RemoteListenerError, ValueError, KeyError, TypeError) as exc:
             mcp_remote.host = saved.get("host") if isinstance(saved, dict) else None
             mcp_remote.port = None
             mcp_remote.error = str(exc)
             logger.warning("remote MCP listener not started: %s", exc)
+
+    async def apply_startup_mcp() -> None:
+        """Honour the startup screen's MCP choices once the engine is up."""
+        if (
+            settings.startup_mcp_auth and not settings.disable_mcp
+            and not store.get_setting(MCP_AUTH_TOKEN_SETTING)
+        ):
+            store.set_setting(MCP_AUTH_TOKEN_SETTING, secrets.token_urlsafe(32))
+        await start_saved_remote_mcp()
 
     async def _apply_lockdown_to_remote_mcp(locked: bool) -> None:
         """Close the remote MCP listener under Lockdown; reopen it afterwards."""
@@ -1852,7 +1887,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {"available": False, "addresses": addresses}
         return {
             "available": True,
-            "active": store.get_setting(MCP_REMOTE_SETTING) is not None,
+            "active": (
+                mcp_remote_startup is not None
+                or store.get_setting(MCP_REMOTE_SETTING) is not None
+            ),
+            # Chosen on the startup screen for this run, not saved in the project.
+            "startup_override": mcp_remote_startup is not None,
             "running": mcp_remote.running,
             "blocked_by_lockdown": lockdown.enabled,
             "host": mcp_remote.host,
@@ -1937,8 +1977,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Opening the capture to another machine is product-owned network
             # exposure; Lockdown Mode refuses it with the usual 423.
             lockdown.require_outbound("remote MCP access")
+        nonlocal mcp_remote_startup
         remote_on = bool(remote) or (
-            remote is None and store.get_setting(MCP_REMOTE_SETTING) is not None
+            remote is None and (
+                mcp_remote_startup is not None
+                or store.get_setting(MCP_REMOTE_SETTING) is not None
+            )
         )
         if auth is False and remote_on:
             raise HTTPException(
@@ -1964,12 +2008,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if remote is False and mcp_remote is not None:
             await mcp_remote.stop()
             store.delete_setting(MCP_REMOTE_SETTING)
+            mcp_remote_startup = None
         elif remote and mcp_remote is not None:
             try:
                 await mcp_remote.start(remote["host"], remote["port"])
             except RemoteListenerError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
+            # An explicit choice replaces the startup screen's one for good.
             store.set_setting(MCP_REMOTE_SETTING, json.dumps(remote))
+            mcp_remote_startup = None
         return mcp_state()
 
     @app.get("/api/http-protocol")

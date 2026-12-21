@@ -53,11 +53,17 @@ export interface StartupProxy {
 export interface StartupNetworkSettings {
   proxy: StartupProxy | null;
   disable_mcp: boolean;
+  /** Make sure the project has an MCP bearer token when it opens. */
+  mcp_auth: boolean;
+  /** Serve MCP alone on this address for the session; not saved in the project. */
+  mcp_remote: StartupProxy | null;
 }
 
 export interface StartupNetworkState extends StartupNetworkSettings {
   default_proxy: StartupProxy;
   mcp_forced_off: boolean;
+  /** The API port's free neighbour, as Settings suggests. */
+  default_mcp_remote_port: number;
 }
 
 /** Prefix of the shell's refusal when a project needs a schema upgrade. */
