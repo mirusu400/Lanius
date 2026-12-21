@@ -1,5 +1,5 @@
 #!/bin/sh
-# Update Lanius on Linux: curl -fsSL https://lanius.app/update.sh | sh
+# Update Lanius on macOS and Linux: curl -fsSL https://lanius.app/update.sh | sh
 set -eu
 
 main() {

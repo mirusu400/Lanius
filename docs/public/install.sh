@@ -5,7 +5,7 @@
 #
 # Options (after `sh -s --` when piped):
 #   --nightly     install the rolling nightly build instead of the stable one
-#   --update      update an existing Linux installation on its current channel
+#   --update      update an existing macOS or Linux installation on its current channel
 #   --force       reinstall even when the installed version is current or newer
 #   --uninstall   remove what this script installed (projects are kept)
 #   --help        show this help
@@ -253,6 +253,15 @@ version_cmp() {
   }'
 }
 
+prompt_update_channel() {
+  printf 'Update from which channel? [stable/nightly] '
+  read -r channel || die "Choose an update channel in a terminal"
+  case "$channel" in
+    stable | nightly) ;;
+    *) die "Enter stable or nightly" ;;
+  esac
+}
+
 detect_platform() {
   os=$(uname -s)
   arch=$(uname -m)
@@ -339,31 +348,61 @@ mac_install_dir() {
 
 # Prints nothing when Lanius is not installed.
 mac_installed_version() {
-  info="$(mac_install_dir)/Lanius.app/Contents/Info"
+  info="$mac_dir/Lanius.app/Contents/Info"
   [ -f "$info.plist" ] || return 0
   defaults read "$info" CFBundleShortVersionString 2>/dev/null || echo unknown
 }
 
-mac_running() { pgrep -x Lanius >/dev/null 2>&1; }
+mac_running() { pgrep -ix lanius >/dev/null 2>&1; }
+
+mac_update_target() {
+  [ -n "$installed" ] || die "Lanius.app was not found in $mac_dir"
+  if mac_running; then
+    die "Quit Lanius before updating it"
+  fi
+  [ "$channel" != nightly ] || return 0
+  case "$installed" in
+    *-nightly*) channel=nightly ;;
+    [0-9]*.[0-9]*.[0-9]*) channel=stable ;;
+    *) prompt_update_channel ;;
+  esac
+}
 
 install_mac() {
   archive="$1"
   mkdir -p "$TMP/unpacked"
   tar -xzf "$archive" -C "$TMP/unpacked"
-  [ -d "$TMP/unpacked/Lanius.app" ] || die "The archive does not contain Lanius.app"
+  [ -f "$TMP/unpacked/Lanius.app/Contents/Info.plist" ] || die "The archive does not contain Lanius.app"
 
-  dir=$(mac_install_dir)
-  mkdir -p "$dir"
-  target="$dir/Lanius.app"
+  target="$mac_dir/Lanius.app"
+  if [ "$action" = update ] && mac_running; then
+    die "Quit Lanius before updating it"
+  fi
 
+  # Stage on the destination volume and keep the old app until the new one
+  # is in place. The cleanup handler restores it if the second move fails.
   if [ -d "$target" ]; then
-    rm -rf "$target"
+    mv "$target" "$TMP/previous.app"
   fi
   mv "$TMP/unpacked/Lanius.app" "$target"
   # curl adds no quarantine flag, but a copy made another way might.
   xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
   ok "Installed to $target"
   INSTALLED_HINT="open \"$target\""
+}
+
+cleanup_install() {
+  if [ -n "$mac_lock" ]; then
+    if { [ -d "$TMP/previous.app" ] || [ -L "$TMP/previous.app" ]; } && [ ! -e "$mac_dir/Lanius.app" ]; then
+      if ! mv "$TMP/previous.app" "$mac_dir/Lanius.app"; then
+        warn "Could not restore Lanius. The previous app is at $TMP/previous.app"
+        rmdir "$mac_lock" || true
+        return
+      fi
+    fi
+    rmdir "$mac_lock" || true
+  fi
+  rm -rf "$TMP"
 }
 
 uninstall_mac() {
@@ -472,14 +511,7 @@ linux_update_target() {
     [0-9]*:*) channel=stable ;;
     *:Lanius-nightly-*.AppImage) channel=nightly ;;
     *:Lanius_*_amd64.AppImage) channel=stable ;;
-    *)
-      printf 'Update from which channel? [stable/nightly] '
-      read -r channel || die "Choose an update channel in a terminal"
-      case "$channel" in
-        stable | nightly) ;;
-        *) die "Enter stable or nightly" ;;
-      esac
-      ;;
+    *) prompt_update_channel ;;
   esac
 }
 
@@ -684,10 +716,44 @@ main() {
     return 0
   fi
 
+  mac_dir=""
+  mac_lock=""
   update_path=""
-  if [ "$action" = update ]; then
-    [ "$PLATFORM" = linux-x86_64 ] || die "This updater supports Linux x86-64"
-    linux_update_target
+  case "$PLATFORM" in
+    darwin-*)
+      mac_dir=$(mac_install_dir)
+      if [ "$action" = update ] && [ ! -f "$mac_dir/Lanius.app/Contents/Info.plist" ]; then
+        die "Lanius.app was not found in $mac_dir. Set LANIUS_INSTALL_DIR to the directory containing it."
+      fi
+      mkdir -p -- "$mac_dir"
+      mac_dir=$(cd -- "$mac_dir" && pwd -P)
+      ;;
+    linux-*)
+      if [ "$action" = update ]; then
+        linux_update_target
+      fi
+      ;;
+  esac
+
+  if [ -n "$mac_dir" ]; then
+    TMP=$(mktemp -d "$mac_dir/.lanius-install.XXXXXX")
+  elif [ -n "$update_path" ]; then
+    TMP=$(mktemp -d -- "${update_path%/*}/.lanius-update.XXXXXX")
+  else
+    TMP=$(mktemp -d 2>/dev/null || mktemp -d -t lanius)
+  fi
+  trap 'cleanup_install' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  if [ -n "$mac_dir" ]; then
+    lock="$mac_dir/.lanius-install.lock"
+    mkdir "$lock" || die "Could not lock $mac_dir. If no Lanius installer is running, remove $lock and try again."
+    mac_lock=$lock
+    installed=$(mac_installed_version)
+    if [ "$action" = update ]; then
+      mac_update_target
+    fi
   fi
 
   if [ "$channel" = nightly ]; then
@@ -696,27 +762,17 @@ main() {
     release="https://github.com/$REPO/releases/latest/download"
   fi
 
-  if [ -n "$update_path" ]; then
-    TMP=$(mktemp -d -- "${update_path%/*}/.lanius-update.XXXXXX")
-  else
-    TMP=$(mktemp -d 2>/dev/null || mktemp -d -t lanius)
-  fi
-  trap 'rm -rf "$TMP"' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-
   say "  ${DIM}$PLATFORM · $channel channel${RESET}"
   say ""
 
-  if [ "$action" = update ]; then
+  if [ "$action" = update ] && [ "$PLATFORM" = linux-x86_64 ]; then
     update_linux
     return
   fi
 
-  case "$PLATFORM" in
-    darwin-*) installed=$(mac_installed_version) ;;
-    linux-*) installed=$(linux_installed_version) ;;
-  esac
+  if [ "$PLATFORM" = linux-x86_64 ]; then
+    installed=$(linux_installed_version)
+  fi
 
   step "Looking up the latest $channel release"
   fetch "$release/latest.json" "$TMP/latest.json" ||
