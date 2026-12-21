@@ -933,102 +933,19 @@ def test_file_reader_does_not_hold_capture_write_lock(tmp_path) -> None:
         store.close()
 
 
-def test_exit_checkpoint_leaves_the_project_file_complete_on_its_own(tmp_path) -> None:
-    path = tmp_path / "t.sqlite"
+def test_close_for_exit_checkpoints_a_reused_large_wal(tmp_path) -> None:
+    path = tmp_path / "project.sqlite"
     store = FlowStore(path)
-    busy_timeout = store._conn.execute("PRAGMA busy_timeout").fetchone()[0]
-    store.upsert_many([make_record(f"exit-{index}") for index in range(50)])
-    wal = tmp_path / "t.sqlite-wal"
-    assert wal.stat().st_size > 0
+    wal = path.with_name("project.sqlite-wal")
+    # The large commit is automatically checkpointed. SQLite reuses its WAL
+    # allocation for the next capture, which still needs to be checkpointed.
+    store.set_workspace("large", "x" * (20 * 1024 * 1024))
+    store.upsert(make_record("latest"))
+    assert wal.stat().st_size > 16 * 1024 * 1024
 
-    assert store.checkpoint_for_exit() is True
-    assert wal.stat().st_size == 0
-    # The main file alone now holds every row: copy it without its -wal.
-    alone = tmp_path / "alone.sqlite"
+    assert store.close_for_exit()
+    alone = path.with_name("alone.sqlite")
     alone.write_bytes(path.read_bytes())
     with contextlib.closing(sqlite3.connect(alone)) as copy:
-        assert copy.execute("SELECT count(*) FROM flows").fetchone()[0] == 50
-    # Writes still work afterwards, with the normal busy wait restored.
-    assert store._conn.execute("PRAGMA busy_timeout").fetchone()[0] == busy_timeout
-    store.upsert(make_record("after"))
-    assert store.count() == 51
-    store.close()
-
-
-def test_exit_checkpoint_does_not_wait_long_for_a_reader(tmp_path) -> None:
-    path = tmp_path / "t.sqlite"
-    store = FlowStore(path)
-    store.upsert_many([make_record(f"held-{index}") for index in range(20)])
-    reader = sqlite3.connect(path)
-    reader.execute("BEGIN")
-    reader.execute("SELECT count(*) FROM flows").fetchone()  # holds a read snapshot
-    store.upsert(make_record("newer"))
-    started = time.monotonic()
-    try:
-        assert store.checkpoint_for_exit() is False
-    finally:
-        reader.close()
-    assert time.monotonic() - started < 1.0
-    assert store.checkpoint_for_exit() is True
-    store.close()
-
-
-def test_exit_checkpoint_finishes_when_a_reader_leaves_in_time(tmp_path) -> None:
-    path = tmp_path / "t.sqlite"
-    store = FlowStore(path)
-    store.upsert_many([make_record(f"held-{index}") for index in range(20)])
-    reader = sqlite3.connect(path, check_same_thread=False)
-    reader.execute("BEGIN")
-    reader.execute("SELECT count(*) FROM flows").fetchone()
-    store.upsert(make_record("newer"))
-    leave = threading.Timer(0.05, reader.close)
-    leave.start()
-    try:
-        assert store.checkpoint_for_exit() is True
-    finally:
-        leave.join()
-    assert os.path.getsize(f"{path}-wal") == 0
-    store.close()
-
-
-def test_exit_checkpoint_is_a_no_op_in_memory() -> None:
-    store = FlowStore()
-    assert store.checkpoint_for_exit() is True
-    store.close()
-
-
-def test_exit_checkpoint_skips_a_log_too_large_to_finish_before_the_kill(tmp_path, monkeypatch) -> None:
-    """A checkpoint cut short would leave the main file inconsistent alone."""
-    path = tmp_path / "t.sqlite"
-    store = FlowStore(path)
-    store.upsert_many([make_record(f"big-{index}") for index in range(20)])
-    wal = tmp_path / "t.sqlite-wal"
-    size = wal.stat().st_size
-    monkeypatch.setattr(FlowStore, "EXIT_CHECKPOINT_MAX_WAL_BYTES", size - 1)
-    assert store.checkpoint_for_exit() is False
-    assert wal.stat().st_size == size  # untouched
-    store.close()
-
-
-def test_exit_checkpoint_does_not_wait_for_a_long_store_operation(tmp_path) -> None:
-    store = FlowStore(tmp_path / "t.sqlite")
-    store.upsert(make_record("one"))
-    held = threading.Event()
-    release = threading.Event()
-
-    def long_operation() -> None:  # e.g. a VACUUM holding the write lock
-        with store._lock:
-            held.set()
-            release.wait(5)
-
-    worker = threading.Thread(target=long_operation)
-    worker.start()
-    assert held.wait(5)
-    started = time.monotonic()
-    try:
-        assert store.checkpoint_for_exit() is False
-        assert time.monotonic() - started < 1.0
-    finally:
-        release.set()
-        worker.join()
-    store.close()
+        assert copy.execute("SELECT id FROM flows").fetchall() == [("latest",)]
+        assert copy.execute("PRAGMA integrity_check").fetchone() == ("ok",)

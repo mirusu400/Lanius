@@ -1,9 +1,8 @@
-"""The desktop shell's stop: save pending captures, then kill the engine.
+"""Exercise the desktop shell's stop requests against an engine process.
 
-The store runs SQLite in WAL mode, so every committed write survives a hard
-kill. This runs the engine as a process, sends traffic through its proxy,
-calls POST /api/prepare-stop, kills the process without any shutdown, and
-reads the database it left behind.
+The shell can stop after captures are saved or first finish closing SQLite.
+The WAL preserves committed captures across a hard stop, while closing the
+last connection normally makes the project file portable on its own.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from websockets.sync.client import connect as connect_websocket
 
 ENGINE_DIR = Path(__file__).resolve().parents[1]
 TOKEN = "engine-stop-test-token"
@@ -107,20 +107,22 @@ def engine(tmp_path):
             process.wait(10)
 
 
-def _shell_prepare_stop(port: int) -> str:
+def _shell_stop_request(port: int, *, finish: bool = False) -> str:
     """Send the request exactly as the desktop shell writes it.
 
-    Mirrors ``request_engine_prepare_stop_at`` in shell/src-tauri/src/lib.rs,
+    Mirrors ``request_engine_stop_at`` in shell/src-tauri/src/lib.rs,
     including ``Host: localhost`` without a port, which the engine's Host
     allowlist must accept. A refusal there would silently send the shell
     down its fallback stop path.
     """
+    path = "/api/finish-stop" if finish else "/api/prepare-stop"
     request = (
-        "POST /api/prepare-stop HTTP/1.1\r\nHost: localhost\r\n"
+        f"POST {path} HTTP/1.1\r\nHost: localhost\r\n"
         f"Authorization: Bearer {TOKEN}\r\nContent-Length: 0\r\n"
         "Connection: close\r\n\r\n"
     )
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+    with socket.create_connection(("127.0.0.1", port), timeout=0.3) as sock:
+        sock.settimeout(3 if finish else 1)
         sock.sendall(request.encode())
         return sock.makefile("rb").readline().decode()
 
@@ -153,38 +155,78 @@ def _read_after_kill(db_path: Path) -> tuple[set[str], str]:
             time.sleep(0.05)
 
 
+def _capture(proxy_port: int, target: int, path: str) -> None:
+    # urllib's ProxyHandler bypasses 127.0.0.1 on macOS.
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    try:
+        conn.request("GET", f"http://127.0.0.1:{target}{path}")
+        assert conn.getresponse().read() == b"captured"
+    finally:
+        conn.close()
+
+
+def _wait_for_capture(reader: sqlite3.Connection, path: str) -> None:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        row = reader.execute("SELECT status_code FROM flows WHERE path=?", (path,)).fetchone()
+        if row == (200,):
+            return
+        time.sleep(0.01)
+    pytest.fail(f"capture did not persist: {path}")
+
+
 def test_flushed_captures_survive_a_hard_kill(engine, target) -> None:
     process, api_port, proxy_port, db_path = engine
     paths = [f"/stop-test/{index}" for index in range(5)]
     for path in paths:
-        # Straight to the proxy: urllib's ProxyHandler skips it for
-        # 127.0.0.1 on macOS, where the system settings bypass localhost.
-        conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
-        try:
-            conn.request("GET", f"http://127.0.0.1:{target}{path}")
-            assert conn.getresponse().read() == b"captured"
-        finally:
-            conn.close()
+        _capture(proxy_port, target, path)
 
-    assert _shell_prepare_stop(api_port).startswith("HTTP/1.1 200 ")
-    # No traffic can arrive between the save and the kill.
+    assert _shell_stop_request(api_port).startswith("HTTP/1.1 200 ")
     with pytest.raises(OSError):
         socket.create_connection(("127.0.0.1", proxy_port), timeout=2).close()
-    process.kill()  # no shutdown of any kind runs after this
+    process.kill()
     process.wait(10)
-
-    # Copy the project file alone before anything uses it (closing the last
-    # connection would checkpoint the -wal file into it): a project moved
-    # or backed up after Lanius closed should not depend on the file next to
-    # it. The exit checkpoint is best effort; nothing else reads here, so it
-    # completes.
-    alone = db_path.parent / "alone" / db_path.name
-    alone.parent.mkdir()
-    _copy_after_kill(db_path, alone)
-    saved_alone, integrity_alone = _read_after_kill(alone)
-    assert set(paths) <= saved_alone
-    assert integrity_alone == "ok"
 
     saved, integrity = _read_after_kill(db_path)
     assert set(paths) <= saved
     assert integrity == "ok"
+
+
+def test_finish_stop_leaves_a_standalone_database_with_an_open_event_stream(engine, target) -> None:
+    process, api_port, proxy_port, db_path = engine
+    with connect_websocket(
+        f"ws://127.0.0.1:{api_port}/ws",
+        subprotocols=[f"lanius-auth-{TOKEN}"],
+        proxy=None,
+    ):
+        _capture(proxy_port, target, "/standalone")
+        assert _shell_stop_request(api_port).startswith("HTTP/1.1 200 ")
+        assert _shell_stop_request(api_port, finish=True).startswith("HTTP/1.1 204 ")
+        process.kill()
+        process.wait(10)
+
+    alone = db_path.with_name("alone.sqlite")
+    _copy_after_kill(db_path, alone)
+    assert _read_after_kill(alone) == ({"/standalone"}, "ok")
+
+
+def test_finish_stop_leaves_main_file_untouched_while_another_reader_needs_wal(engine, target) -> None:
+    process, api_port, proxy_port, db_path = engine
+    with contextlib.closing(sqlite3.connect(db_path)) as observer:
+        assert observer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+        _capture(proxy_port, target, "/before-reader")
+        _wait_for_capture(observer, "/before-reader")
+        with contextlib.closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as reader:
+            reader.execute("BEGIN")
+            assert reader.execute("SELECT count(*) FROM flows").fetchone() == (1,)
+            _capture(proxy_port, target, "/after-reader")
+            _wait_for_capture(observer, "/after-reader")
+            before_stop = db_path.read_bytes()
+
+            assert _shell_stop_request(api_port).startswith("HTTP/1.1 200 ")
+            assert _shell_stop_request(api_port, finish=True).startswith("HTTP/1.1 409 ")
+            process.kill()
+            process.wait(10)
+
+            assert db_path.read_bytes() == before_stop
+            assert _read_after_kill(db_path) == ({"/before-reader", "/after-reader"}, "ok")

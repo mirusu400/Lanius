@@ -303,10 +303,6 @@ def _upstream_loops_back(url: str, listen_host: str, listen_port: int) -> bool:
     return False
 
 
-# prepare_stop checkpoints the project only if it reached that step within
-# this time, leaving room in the shell's one-second budget for the checkpoint.
-EXIT_CHECKPOINT_BEFORE_SECONDS = 0.3
-
 class ProxyEngine:
     """Runs mitmproxy inside the app's asyncio loop."""
 
@@ -1540,11 +1536,7 @@ class ProxyEngine:
 
         This is a one-way step towards exit: the proxy stays closed, and
         neither a restart nor a new Replay or Fuzzer send can open it again.
-        When time allows, the write-ahead log is then checkpointed so the
-        project file is complete without its -wal file.
         """
-        loop = asyncio.get_running_loop()
-        started = loop.time()
         # Refuse new sends at once, before waiting for the lock: Fuzzer
         # requests also go through Replay, which needs these options.
         self.stopping = True
@@ -1563,12 +1555,6 @@ class ProxyEngine:
                 await self._upstream_bridge.stop()
                 self._upstream_bridge = None
             await self.capture.persist_pending()
-            # Leave the project file complete on its own: committed writes
-            # are otherwise still in the -wal file next to it. Only with time
-            # to spare in the shell's one-second budget, since a checkpoint
-            # cut short by the kill would leave the file inconsistent alone.
-            if loop.time() - started < EXIT_CHECKPOINT_BEFORE_SECONDS:
-                await asyncio.to_thread(self.store.checkpoint_for_exit)
 
     async def _stop_listeners(self) -> None:
         """Close the listening sockets before shutting the master down.

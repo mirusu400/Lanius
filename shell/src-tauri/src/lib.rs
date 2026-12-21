@@ -929,35 +929,34 @@ fn with_log_tail(message: String) -> String {
     }
 }
 
-/// Ask the engine to end all traffic and save its captures.
-///
-/// The engine's store keeps committed writes through a hard kill (SQLite
-/// WAL); only its capture queue and pending raw TCP saves are in memory.
-/// The engine closes its proxy listeners and live connections first, so
-/// after this succeeds it can be killed at once without losing captures.
-fn request_engine_prepare_stop() -> bool {
+#[derive(Clone, Copy)]
+enum EngineStopPhase {
+    Prepare,
+    Finish,
+}
+
+fn request_engine_stop(phase: EngineStopPhase) -> bool {
     let Ok(socket) = format!("{API_HOST}:{}", api_port()).parse::<SocketAddr>() else {
         return false;
     };
-    request_engine_prepare_stop_at(socket, api_token())
+    request_engine_stop_at(socket, api_token(), phase)
 }
 
-fn request_engine_prepare_stop_at(socket: SocketAddr, token: &str) -> bool {
+fn request_engine_stop_at(socket: SocketAddr, token: &str, phase: EngineStopPhase) -> bool {
     let Ok(mut stream) = TcpStream::connect_timeout(&socket, Duration::from_millis(300)) else {
         return false;
     };
-    // This takes milliseconds, including the engine's WAL checkpoint, which
-    // it only starts when it can finish well inside this limit; a slower
-    // answer means the store is stuck, and waiting longer would only delay
-    // the stop.
-    if stream
-        .set_read_timeout(Some(Duration::from_secs(1)))
-        .is_err()
-    {
+    // Save captures first. Give the final database close its own budget so
+    // slow cleanup cannot make the shell miss the capture acknowledgement.
+    let (path, status, timeout) = match phase {
+        EngineStopPhase::Prepare => ("/api/prepare-stop", "HTTP/1.1 200 ", Duration::from_secs(1)),
+        EngineStopPhase::Finish => ("/api/finish-stop", "HTTP/1.1 204 ", Duration::from_secs(3)),
+    };
+    if stream.set_read_timeout(Some(timeout)).is_err() {
         return false;
     }
     let request = format!(
-        "POST /api/prepare-stop HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
@@ -965,21 +964,24 @@ fn request_engine_prepare_stop_at(socket: SocketAddr, token: &str) -> bool {
     let mut line = String::new();
     BufReader::new(stream.take(256))
         .read_line(&mut line)
-        .map(|_| line.starts_with("HTTP/1.1 200 "))
+        .map(|_| line.starts_with(status))
         .unwrap_or(false)
 }
 
 fn stop_engine(state: &EngineProcess) {
     if let Some(mut child) = state.0.lock().expect("engine lock").take() {
         log::info!("stopping engine");
-        let prepared = request_engine_prepare_stop();
-        if !prepared {
+        let prepared = request_engine_stop(EngineStopPhase::Prepare);
+        if prepared {
+            if !request_engine_stop(EngineStopPhase::Finish) {
+                log::warn!("engine did not confirm a standalone project file; keep its SQLite WAL if present");
+            }
+        } else {
             log::warn!("engine did not confirm saving captures; stopping it anyway");
         }
-        // Once traffic has ended and captures are saved nothing else needs
-        // a graceful stop, so the process group is killed at once. Otherwise SIGTERM gives the
-        // engine's own shutdown a chance to save them. Either way any child
-        // in its group is gone before another project uses the ports.
+        // Keep the engine alive through the database close so Windows can
+        // still terminate its entire process tree. If capture saving failed,
+        // SIGTERM gives the engine another chance to save on Unix.
         #[cfg(unix)]
         unsafe {
             let group = child.id() as i32;
@@ -2204,8 +2206,14 @@ mod tests {
     }
 
     #[test]
-    fn prepare_stop_request_sends_the_token_and_needs_a_confirmation() {
-        for (status, confirmed) in [("200 OK", true), ("401 Unauthorized", false)] {
+    fn stop_requests_send_the_token_and_require_the_expected_status() {
+        use EngineStopPhase::{Finish, Prepare};
+        for (phase, path, status, confirmed) in [
+            (Prepare, "/api/prepare-stop", "200 OK", true),
+            (Prepare, "/api/prepare-stop", "401 Unauthorized", false),
+            (Finish, "/api/finish-stop", "204 No Content", true),
+            (Finish, "/api/finish-stop", "409 Conflict", false),
+        ] {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
             let socket = listener.local_addr().expect("addr");
             let server = std::thread::spawn(move || {
@@ -2225,11 +2233,11 @@ mod tests {
                 head
             });
             assert_eq!(
-                request_engine_prepare_stop_at(socket, "test-token"),
+                request_engine_stop_at(socket, "test-token", phase),
                 confirmed
             );
             let head = server.join().expect("server");
-            assert!(head.starts_with("POST /api/prepare-stop HTTP/1.1\r\n"));
+            assert!(head.starts_with(&format!("POST {path} HTTP/1.1\r\n")));
             assert!(head.contains("Authorization: Bearer test-token\r\n"));
         }
     }
@@ -2241,7 +2249,11 @@ mod tests {
             listener.local_addr().expect("addr")
         };
         let started = Instant::now();
-        assert!(!request_engine_prepare_stop_at(socket, "test-token"));
+        assert!(!request_engine_stop_at(
+            socket,
+            "test-token",
+            EngineStopPhase::Prepare
+        ));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
@@ -2254,7 +2266,11 @@ mod tests {
             std::thread::sleep(Duration::from_secs(3)); // stuck store
         });
         let started = Instant::now();
-        assert!(!request_engine_prepare_stop_at(socket, "test-token"));
+        assert!(!request_engine_stop_at(
+            socket,
+            "test-token",
+            EngineStopPhase::Prepare
+        ));
         assert!(started.elapsed() < Duration::from_secs(2));
         server.join().expect("server");
     }

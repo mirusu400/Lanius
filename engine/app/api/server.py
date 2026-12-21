@@ -573,6 +573,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # running task group before it can serve requests).
     mcp_app: Any | None = None
 
+    prepare_stop_lock = asyncio.Lock()
+    captures_saved = False
+    finish_stop_task: asyncio.Task[bool] | None = None
+
+    async def save_captures_for_stop() -> None:
+        nonlocal captures_saved
+        async with prepare_stop_lock:
+            if not captures_saved:
+                await engine.prepare_stop()
+                captures_saved = True
+
+    async def stop_runtime() -> None:
+        await egress_ip.stop()
+        mcp_server = getattr(app.state, "mcp", None)
+        if mcp_server is not None:
+            await mcp_server.close_plugin_tools()
+        await engine.stop()
+
+    async def close_project_for_stop() -> bool:
+        async with engine.project_lock:
+            await asyncio.to_thread(store.defer_checkpoint_until_close)
+            await stop_runtime()
+            return await asyncio.to_thread(store.close_for_exit)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # A proxy that cannot bind must not take the API down with it.
@@ -594,19 +618,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             def prepare_stop_from_thread(timeout: float) -> None:
                 """Let the watchdog thread prepare a hard exit."""
-                asyncio.run_coroutine_threadsafe(engine.prepare_stop(), loop).result(timeout)
+                asyncio.run_coroutine_threadsafe(save_captures_for_stop(), loop).result(timeout)
 
             app.state.prepare_stop_from_thread = prepare_stop_from_thread
             try:
                 yield
             finally:
                 app.state.prepare_stop_from_thread = None
-                await egress_ip.stop()
-                mcp_server = getattr(app.state, "mcp", None)
-                if mcp_server is not None:
-                    await mcp_server.close_plugin_tools()
-                await engine.stop()
-                store.close()
+                if finish_stop_task is None:
+                    await stop_runtime()
+                    store.close()
+                else:
+                    await asyncio.shield(finish_stop_task)
 
     app = FastAPI(title="Lanius Engine", version=__version__, lifespan=lifespan)
 
@@ -722,6 +745,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=401,
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        if finish_stop_task is not None and path not in {"/api/prepare-stop", "/api/finish-stop"}:
+            return JSONResponse({"detail": "engine is closing the project"}, status_code=503)
         return await call_next(request)
 
     @app.middleware("http")
@@ -843,17 +868,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/prepare-stop")
     async def prepare_stop() -> dict[str, Any]:
-        """End all traffic and save captures, so the engine may be killed.
+        """End proxy traffic and persist pending captures before shutdown.
 
-        The desktop shell calls this right before it stops the engine.
-        SQLite in WAL mode keeps every committed write through a hard kill;
-        only the capture queue and pending raw TCP saves live in memory.
-        When there is time, the log is then checkpointed into the project
-        file. The proxy no longer accepts traffic afterwards; this is meant
-        only for a stop that follows at once.
+        The parent watchdog and desktop shell can still fall back to a hard
+        exit after this. Committed writes remain recoverable through SQLite WAL.
         """
-        await engine.prepare_stop()
+        await save_captures_for_stop()
         return {"ready": True}
+
+    @app.post("/api/finish-stop", status_code=204)
+    async def finish_stop() -> Response:
+        """Close the project before the shell tears down the process tree."""
+        nonlocal finish_stop_task
+        if not captures_saved:
+            raise HTTPException(status_code=409, detail="prepare-stop must finish first")
+        if finish_stop_task is None:
+            finish_stop_task = asyncio.create_task(close_project_for_stop())
+        if not await asyncio.shield(finish_stop_task):
+            raise HTTPException(status_code=409, detail="project still needs its WAL file")
+        return Response(status_code=204)
 
     @app.get("/api/status")
     async def status() -> dict[str, Any]:
