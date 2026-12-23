@@ -18,6 +18,9 @@
  */
 export type BodyView = 'pretty' | 'raw' | 'hex';
 
+export const DEFAULT_CODE_DISPLAY = { showLineEndings: false, wrap: true, showLineNumbers: true };
+export type CodeDisplay = typeof DEFAULT_CODE_DISPLAY;
+
 /** Hex costs four characters a byte, so a body that is merely large as
  *  text is unmanageable as a dump. */
 export const HEX_LIMIT = 64 * 1024;

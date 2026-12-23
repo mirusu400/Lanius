@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Compartment, EditorState } from '@codemirror/state';
-import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, keymap, lineNumbers, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { defaultKeymap, selectAll } from '@codemirror/commands';
 
 import { copyTextToClipboard } from '../clipboard';
@@ -60,9 +60,9 @@ function decorations(starts: Uint32Array, queryLength: number, active: number | 
   }, { decorations: value => value.decorations });
 }
 
-export default function LargeTextView({ text, className, query = '', activeIndex = null, offset = 0, showLineEndings = false, wrap = true, onMatchCount, highlightPattern, language = null, bodyStart = 0 }: {
+export default function LargeTextView({ text, className, query = '', activeIndex = null, offset = 0, showLineEndings = false, showLineNumbers = false, wrap = true, onMatchCount, highlightPattern, language = null, bodyStart = 0 }: {
   text: string; className: string; query?: string; activeIndex?: number | null; offset?: number;
-  showLineEndings?: boolean; wrap?: boolean; onMatchCount?: (count: number) => void;
+  showLineEndings?: boolean; showLineNumbers?: boolean; wrap?: boolean; onMatchCount?: (count: number) => void;
   highlightPattern?: RegExp;
   /** Grammar for the body; `bodyStart` skips the head of a raw message. */
   language?: SyntaxLanguage | null; bodyStart?: number;
@@ -70,10 +70,14 @@ export default function LargeTextView({ text, className, query = '', activeIndex
   const t = useT();
   const mount = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
-  const wrapConfig = useRef(new Compartment());
+  const displayConfig = useRef(new Compartment());
   const marksConfig = useRef(new Compartment());
   const syntaxConfig = useRef(new Compartment());
-  const initialWrap = useRef(wrap);
+  const display = useMemo(() => [
+    wrap ? EditorView.lineWrapping : [],
+    showLineNumbers ? lineNumbers() : [],
+  ], [wrap, showLineNumbers]);
+  const initialDisplay = useRef(display);
   // Independent of the body, so appending a chunk keeps the parse.
   const head = text.slice(0, bodyStart);
   const syntax = useMemo(() => largeTextSyntax(head, language), [head, language]);
@@ -91,7 +95,7 @@ export default function LargeTextView({ text, className, query = '', activeIndex
     return [Uint32Array.from(matches, match => match.index), Uint32Array.from(matches, match => match.index + match[0].length)];
   }, [text, highlightPattern]);
 
-  useEffect(() => { initialWrap.current = wrap; }, [wrap]);
+  useEffect(() => { initialDisplay.current = display; }, [display]);
   useEffect(() => { initialSyntax.current = syntax; }, [syntax]);
 
   useEffect(() => () => { teardown.current?.(); teardown.current = null; }, []);
@@ -125,7 +129,7 @@ export default function LargeTextView({ text, className, query = '', activeIndex
             EditorView.contentAttributes.of({ 'aria-readonly': 'true', 'aria-label': t('detail.body') }),
             EditorView.theme({ '&': { fontSize: 'inherit', height: '100%' }, '.cm-scroller': { fontFamily: 'inherit', lineHeight: '1.5', overflow: 'auto' }, '.cm-content': { padding: '8px', caretColor: 'transparent' }, '.cm-line': { padding: '0' }, '&.cm-focused': { outline: 'none' }, '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--accent-dim)' } }),
             keymap.of([{ key: 'Ctrl-a', run: selectAll }, { key: 'Meta-a', run: selectAll }, ...defaultKeymap]), drawSelection(),
-            wrapConfig.current.of(initialWrap.current ? EditorView.lineWrapping : []), marksConfig.current.of([]),
+            displayConfig.current.of(initialDisplay.current), marksConfig.current.of([]),
             syntaxConfig.current.of(initialSyntax.current),
             EditorView.updateListener.of(update => {
               if (update.selectionSet) document.dispatchEvent(new Event(DOCUMENT_SELECTION_EVENT));
@@ -172,8 +176,8 @@ export default function LargeTextView({ text, className, query = '', activeIndex
 
   useEffect(() => {
     if (!ready || !editor.current) return;
-    editor.current.dispatch({ effects: wrapConfig.current.reconfigure(wrap ? EditorView.lineWrapping : []) });
-  }, [ready, wrap]);
+    editor.current.dispatch({ effects: displayConfig.current.reconfigure(display) });
+  }, [ready, display]);
 
   useEffect(() => {
     if (!ready || !editor.current) return;

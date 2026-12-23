@@ -412,9 +412,16 @@ describe('InterceptPanel', () => {
       onToggle={() => {}} onResolved={() => {}} />);
     expect(editorEl().value).toContain('/automatic');
     fireEvent.change(editorEl(), { target: { value: 'POST /manual HTTP/1.1\r\nHost: example.com\r\n\r\n' } });
+    // One line-number setting follows the editor through every version.
+    const lineNumbers = screen.getByRole('button', { name: t('body.showLineNumbers') });
+    expect(document.querySelectorAll('.intercept-editor-shell .code-line-number')).toHaveLength(4);
+    await user.click(lineNumbers);
     await user.click(screen.getByRole('tab', { name: t('intercept.view.original') }));
     expect(editorEl().value).toContain('/original');
     expect(editorEl().readOnly).toBe(true);
+    expect(document.querySelector('.code-line-number')).toBeNull();
+    await user.click(lineNumbers);
+    expect(document.querySelector('.code-line-number')).toBeTruthy();
     await user.click(screen.getByRole('tab', { name: t('intercept.view.auto_modified') }));
     expect(editorEl().value).toContain('/automatic');
     expect(editorEl().readOnly).toBe(true);

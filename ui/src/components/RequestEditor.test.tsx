@@ -33,9 +33,9 @@ function editor(value = RAW) {
 const box = () => screen.getByRole('textbox', { name: 'request' }) as HTMLTextAreaElement;
 const tab = (name: string) => screen.getByRole('tab', { name });
 
-function StatefulEditor({ initial = RAW }: { initial?: string }) {
+function StatefulEditor({ initial = RAW, onChange }: { initial?: string; onChange?: (raw: string) => void }) {
   const [value, setValue] = useState(initial);
-  return <RequestEditor value={value} onChange={setValue} label="request" />;
+  return <RequestEditor value={value} onChange={next => { setValue(next); onChange?.(next); }} label="request" />;
 }
 
 function ReplayEditor({ initial = RAW }: { initial?: string }) {
@@ -46,20 +46,34 @@ function ReplayEditor({ initial = RAW }: { initial?: string }) {
 
 describe('what gets sent', () => {
   it('keeps display toggles out of the editable request and sent bytes', async () => {
-    const { onChange } = editor();
+    const onChange = vi.fn();
+    renderWithI18n(<StatefulEditor onChange={onChange} />);
+    const numbers = () => [...document.querySelectorAll('.code-line-number')].map(node => node.getAttribute('data-line'));
+    const lineNumbers = screen.getByRole('button', { name: t('body.showLineNumbers') });
+    // Line numbers are on by default and count logical lines in every view.
+    expect(lineNumbers.querySelector('svg')).toBeTruthy();
+    expect(lineNumbers.getAttribute('aria-pressed')).toBe('true');
+    expect(numbers()).toEqual(['1', '2', '3', '4', '5', '6', '7', '8']);
+    await userEvent.click(lineNumbers);
     await userEvent.click(screen.getByRole('button', { name: t('body.showLineEndings') }));
     await userEvent.click(screen.getByRole('button', { name: t('body.wrap') }));
     await userEvent.click(tab(t('detail.view.raw')));
     expect(box().value).toBe(RAW);
     expect(box().wrap).toBe('off');
+    expect(numbers()).toEqual([]);
     expect(document.querySelector('.highlight-editor-overlay')?.textContent).toBe(`${RAW}\n`);
     expect(document.querySelectorAll('.highlight-editor-overlay .code-line-ending')).toHaveLength(4);
     expect(onChange).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole('button', { name: t('body.wrap') }));
     expect(box().wrap).toBe('soft');
+    await userEvent.click(lineNumbers);
+    expect(numbers()).toEqual(['1', '2', '3', '4', '5']);
+    fireEvent.change(box(), { target: { value: 'x'.repeat(200) + '\n\n' } });
+    expect(numbers()).toEqual(['1', '2', '3']);
+    expect(document.querySelector('.highlight-editor-overlay')?.textContent).toBe(`${box().value}\n`);
     await userEvent.type(box(), 'x');
-    expect(onChange).toHaveBeenLastCalledWith(`${RAW}x`);
+    expect(onChange).toHaveBeenLastCalledWith('x'.repeat(200) + '\n\nx');
   });
 
   it('opens in Pretty while keeping the raw bytes exactly as captured', async () => {

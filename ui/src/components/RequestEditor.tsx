@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import {
   canReformat,
+  DEFAULT_CODE_DISPLAY,
   formatMessageBody,
   hexPreview,
   minify,
@@ -94,8 +95,7 @@ export function RequestEditor({
   const [editHex, setEditHex] = useState(false);
   const editingHex = view === 'hex' && editHex && hexEditor != null;
   const [pluginText, setPluginText] = useState('');
-  const [showLineEndings, setShowLineEndings] = useState(false);
-  const [wrap, setWrap] = useState(true);
+  const [display, setDisplay] = useState(DEFAULT_CODE_DISPLAY);
   const [searchMode, setSearchMode] = useState<MessageSearchMode | null>(null);
   const [findQuery, setFindQuery] = useState('');
   const [replacement, setReplacement] = useState('');
@@ -222,8 +222,7 @@ export function RequestEditor({
       onSelect={onSelectionChange}
       onKeyUp={onSelectionChange}
       onMouseUp={onSelectionChange}
-      showLineEndings={showLineEndings}
-      wrap={wrap}
+      {...display}
       highlightPattern={highlightPattern}
       query={query}
       activeIndex={searchMode && matches.length ? currentIndex : null}
@@ -233,8 +232,8 @@ export function RequestEditor({
   return (
     <div className="request-editor" ref={rootRef}>
       <div className="request-editor-bar">
-        <CodeDisplayControls showLineEndings={showLineEndings} onShowLineEndings={setShowLineEndings}
-          wrap={wrap} onWrap={setWrap} disabled={view === 'hex' && !editingHex} />
+        <CodeDisplayControls value={display} onChange={setDisplay}
+          disabled={view === 'hex' && !editingHex} pluginView={!!pluginView} />
         <div className="view-switch" role="tablist" aria-label={t('editor.views')}>
           {VIEWS.map((option) => (
             <button
@@ -336,12 +335,12 @@ export function RequestEditor({
           activeIndex={searchMode && matches.length ? currentIndex : null}
           onText={setPluginText}
           className={className || 'mono'}
-          wrap={wrap}
+          wrap={display.wrap}
         />
       ) : view === 'raw' ? rawEditor : (
         <div className="request-editor-view" onContextMenu={onContextMenu}>
           {view === 'pretty'
-            ? <HighlightedMessage className={className || ''} text={shown} headers={headers} showLineEndings={showLineEndings} wrap={wrap} highlightPattern={highlightPattern} query={query} activeIndex={searchMode && matches.length ? currentIndex : null} />
+            ? <HighlightedMessage className={className || ''} text={shown} headers={headers} {...display} highlightPattern={highlightPattern} query={query} activeIndex={searchMode && matches.length ? currentIndex : null} />
             : <pre className={className} data-view={view}><MarkedText text={shown} query={query} activeIndex={searchMode && matches.length ? currentIndex : null} /></pre>}
           {truncated > 0 && (
             <p className="muted">

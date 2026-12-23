@@ -14,6 +14,8 @@ import { useAddRequestScopeRule } from './requestScope';
 import { OpenBrowserButton } from './OpenBrowserButton';
 import { MatchReplaceButton } from './MatchReplaceDialog';
 import { HighlightedEditor } from './SyntaxCode';
+import { DEFAULT_CODE_DISPLAY } from './bodyFormat';
+import { LineNumbersToggle } from './CodeDisplayControls';
 import { ContextMenu, useContextMenu } from './ContextMenu';
 import { encodeMenuItems, replaceRange } from './encodeMenu';
 import { useCodegenMenu } from './useCodegenMenu';
@@ -122,6 +124,7 @@ export function InterceptPanel({
   const drafts = controlledDrafts ?? localDrafts;
   const setDrafts = onDraftsChange ?? setLocalDrafts;
   const [stage, setStage] = useState<'original' | 'auto_modified' | 'modified'>('modified');
+  const [showLineNumbers, setShowLineNumbers] = useState(DEFAULT_CODE_DISPLAY.showLineNumbers);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Message | null>(null);
   const menu = useContextMenu<HeldMenuTarget>();
@@ -499,6 +502,7 @@ export function InterceptPanel({
                     <span className="spacer" />
                     {stage !== 'modified' && <span className="muted">{t('intercept.readOnly')}</span>}
                     {dirty && <span className="muted">{t('intercept.forwardUsesModified')}</span>}
+                    <LineNumbersToggle pressed={showLineNumbers} onChange={setShowLineNumbers} disabled={!!pluginView} />
                     <RequestShareButtons onExport={exportHeld} />
                   </div>
                   {pluginView ? <div className="intercept-editor-shell">
@@ -513,6 +517,7 @@ export function InterceptPanel({
                     <HighlightedEditor
                       className="intercept-editor mono"
                       text={shown}
+                      showLineNumbers={showLineNumbers}
                       historyKey={`${currentKey}:${stage}`}
                       onChange={changeDraft}
                       editorRef={editorRef}

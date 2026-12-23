@@ -20,6 +20,7 @@ import { useCodegenMenu } from './useCodegenMenu';
 import { usePluginActions } from './usePluginActions';
 import { rawRequest, rawRequestVariant, rawResponse } from './rawHttp';
 import {
+  DEFAULT_CODE_DISPLAY,
   formatBody,
   prettify,
   type BodyView,
@@ -216,8 +217,7 @@ function Half({
   extraControls?: React.ReactNode;
 }) {
   const [findOpen, setFindOpen] = useState(false);
-  const [showLineEndings, setShowLineEndings] = useState(false);
-  const [wrap, setWrap] = useState(true);
+  const [display, setDisplay] = useState(DEFAULT_CODE_DISPLAY);
   const [findQuery, setFindQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [previewMatches, setPreviewMatches] = useState(0);
@@ -358,8 +358,8 @@ function Half({
             ))}
           </div>
         )}
-        <CodeDisplayControls showLineEndings={showLineEndings} onShowLineEndings={setShowLineEndings}
-          wrap={wrap} onWrap={setWrap} disabled={view === 'preview' || view === 'hex'} />
+        <CodeDisplayControls value={display} onChange={setDisplay}
+          disabled={view === 'preview' || view === 'hex'} pluginView={!!pluginView} />
         <div className="view-switch" role="tablist">
           {views.filter((option): option is BuiltInView => !isPluginViewKey(option)).map((option) => (
             <button
@@ -437,8 +437,7 @@ function Half({
               query={query}
               activeIndex={selectedIndex}
               offset={headerMatches}
-              showLineEndings={showLineEndings}
-              wrap={wrap}
+              {...display}
               onMatchCount={largeCode ? onLargeMatchCount : undefined}
             />}
           </>
@@ -453,8 +452,7 @@ function Half({
             http={http}
             query={query}
             activeIndex={selectedIndex}
-            showLineEndings={showLineEndings}
-            wrap={wrap}
+            {...display}
             onMatchCount={largeCode ? onLargeMatchCount : undefined}
           />
         )}
@@ -485,7 +483,7 @@ function Half({
           activeIndex={selectedIndex}
           onText={setPluginText}
           className="raw-view mono"
-          wrap={wrap}
+          wrap={display.wrap}
         />}
         {view === 'preview' && previewFlowId && !bodyOmitted && <ResponsePreview flowId={previewFlowId} charset={charsetOverride || null} repairMojibake={mojibakeRepaired} query={query} activeIndex={selectedIndex} onMatchCount={setPreviewMatches} />}
         </>}

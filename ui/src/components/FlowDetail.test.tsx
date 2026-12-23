@@ -399,9 +399,15 @@ describe('FlowDetailView', () => {
     expect(screen.getByText(`${t('detail.response')} (200)`)).toBeTruthy();
   });
 
-  it('lets request and response use independent manual charsets', async () => {
+  it('lets request and response use independent charsets and display toggles', async () => {
     render(<FlowDetailView flow={httpFlow} />);
     await waitFor(() => expect(bodyText(1)).toBe('ok'));
+    const numberToggles = screen.getAllByRole('button', { name: t('body.showLineNumbers') });
+    expect(half(1).querySelector('pre.body .code-line-number')?.getAttribute('data-line')).toBe('1');
+    await userEvent.click(numberToggles[1]);
+    expect(half(0).querySelector('.code-line-number')).toBeTruthy();
+    expect(half(1).querySelector('.code-line-number')).toBeNull();
+
     const requestCharset = screen.getByRole('combobox', {
       name: t('detail.charsetFor', { pane: t('detail.request') }),
     });

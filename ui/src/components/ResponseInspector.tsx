@@ -8,7 +8,7 @@ import { ResponsePreview } from './ResponsePreview';
 import { formatBytes } from '../tabs/proxyModel';
 import { HighlightedMessage } from './SyntaxCode';
 import { messageHeaders } from './syntaxLanguage';
-import { formatMessageBody, type BodyView } from './bodyFormat';
+import { DEFAULT_CODE_DISPLAY, formatMessageBody, type BodyView } from './bodyFormat';
 import { CodeDisplayControls } from './CodeDisplayControls';
 import { LoadingPane } from './Spinner';
 import { RawHexView } from './RawHexView';
@@ -63,8 +63,7 @@ export function ResponseInspector({
   const pluginView = findPluginView(pluginViews, selectedView);
   const view: View = isPluginViewKey(selectedView) && !pluginView ? 'pretty' : selectedView;
   const [pluginText, setPluginText] = useState('');
-  const [showLineEndings, setShowLineEndings] = useState(false);
-  const [wrap, setWrap] = useState(true);
+  const [display, setDisplay] = useState(DEFAULT_CODE_DISPLAY);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -162,8 +161,8 @@ export function ResponseInspector({
     <div className="response-inspector-bar">
       <span className="detail-half-title">{title ?? t('detail.response')}</span>
       {meta}
-      {flowId && <CodeDisplayControls showLineEndings={showLineEndings} onShowLineEndings={setShowLineEndings}
-        wrap={wrap} onWrap={setWrap} disabled={view === 'preview' || view === 'hex'} />}
+      {flowId && <CodeDisplayControls value={display} onChange={setDisplay}
+        disabled={view === 'preview' || view === 'hex'} pluginView={!!pluginView} />}
       {flowId && <div className="view-switch" role="tablist">
         {VIEWS.map((option) => <button
           key={option}
@@ -218,7 +217,7 @@ export function ResponseInspector({
                   activeIndex={findOpen && matches ? currentIndex : null}
                   onText={setPluginText}
                   className="replay-response mono"
-                  wrap={wrap}
+                  wrap={display.wrap}
                 />
             : view === 'hex'
               ? <RawHexView
@@ -233,7 +232,7 @@ export function ResponseInspector({
                   onMatchCount={setHexMatches}
                   className="replay-response mono"
                 />
-              : <HighlightedMessage className="replay-response mono" text={shown ?? ''} headers={messageHeaders(rawText)} showLineEndings={showLineEndings} wrap={wrap} query={query} activeIndex={findOpen && matches ? currentIndex : null} />}
+              : <HighlightedMessage className="replay-response mono" text={shown ?? ''} headers={messageHeaders(rawText)} {...display} query={query} activeIndex={findOpen && matches ? currentIndex : null} />}
     </div>
   </section>;
 }

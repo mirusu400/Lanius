@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useRef } from 'react';
+import { lazy, Suspense, useMemo, useRef, type CSSProperties } from 'react';
 
 import hljs from 'highlight.js/lib/core';
 import css from 'highlight.js/lib/languages/css';
@@ -34,17 +34,22 @@ function highlightedHtml(text: string, language: SyntaxLanguage | null): string 
   return hljs.highlight(text, { language, ignoreIllegals: true }).value;
 }
 
-/** Generated content keeps line-ending labels out of selections and raw bytes.
- * Textareas normalise line endings, so their visual overlay must do the same. */
-function withLineEndings(html: string, show: boolean, normalize = false): string {
-  if (!show && !normalize) return html;
-  return html.replace(/(?:&#13;|\r)\n|&#13;|\r|\n/g, (ending) => {
+/** Add empty anchors after highlighting so numbers never enter the document or
+ * affect search offsets. Only textareas turn a standalone CR into a new line. */
+function decorateLines(html: string, showEndings: boolean, showNumbers: boolean, normalize = false) {
+  if (!showEndings && !showNumbers && !normalize) return { html };
+  let line = 0;
+  const number = () => showNumbers
+    ? `<span class="code-line-number" data-line="${++line}" aria-hidden="true"></span>` : '';
+  const marked = number() + html.replace(/(?:&#13;|\r)\n|&#13;|\r|\n/g, (ending) => {
     const label = ending.endsWith('\n')
       ? ending.length === 1 ? '\\n' : '\\r\\n'
       : '\\r';
-    const marker = show ? `<span class="code-line-ending" data-eol="${label}" aria-hidden="true"></span>` : '';
-    return marker + (normalize ? '\n' : ending);
+    const marker = showEndings ? `<span class="code-line-ending" data-eol="${label}" aria-hidden="true"></span>` : '';
+    return marker + (normalize ? '\n' : ending) + (normalize || ending.endsWith('\n') ? number() : '');
   });
+  const style = showNumbers ? { '--code-gutter': `${Math.max(2, String(line).length) + 3}ch` } as CSSProperties : undefined;
+  return { html: marked, style };
 }
 
 /** Colour a request target without treating the whole query as one token.
@@ -76,21 +81,6 @@ function requestTargetHtml(target: string): string {
     + (fragment ? `<span class="hljs-link">${escapeHtml(fragment)}</span>` : '');
 }
 
-function SyntaxFragment({ text, language, query = '', activeIndex = null, offset = 0, showLineEndings = false }: {
-  text: string;
-  language: SyntaxLanguage | null;
-  query?: string;
-  activeIndex?: number | null;
-  offset?: number;
-  showLineEndings?: boolean;
-}) {
-  const html = useMemo(() => {
-    return withLineEndings(markHighlightedHtml(highlightedHtml(text, language), query, activeIndex, offset), showLineEndings);
-  }, [text, language, query, activeIndex, offset, showLineEndings]);
-
-  return <span dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
 function messageHeadHtml(text: string): string {
   return text.split(/(\r?\n)/).map((line, index) => {
     if (index % 2) return escapeHtml(line);
@@ -117,7 +107,7 @@ function messageHtml(text: string, headers: SyntaxHeaders, responsePath?: string
 }
 
 /** An editable raw message with inert syntax colours behind the textarea. */
-export function HighlightedEditor({ text, onChange, headers, responsePath, className, containerClassName, readOnly = false, label, historyKey, editorRef, onContextMenu, onSelect, onKeyUp, onMouseUp, showLineEndings = false, wrap = true, highlightPattern, query = '', activeIndex = null, preserveLineEndings = false }: {
+export function HighlightedEditor({ text, onChange, headers, responsePath, className, containerClassName, readOnly = false, label, historyKey, editorRef, onContextMenu, onSelect, onKeyUp, onMouseUp, showLineEndings = false, showLineNumbers = false, wrap = true, highlightPattern, query = '', activeIndex = null, preserveLineEndings = false }: {
   text: string;
   onChange: (text: string) => void;
   headers: SyntaxHeaders;
@@ -133,20 +123,24 @@ export function HighlightedEditor({ text, onChange, headers, responsePath, class
   onKeyUp?: React.KeyboardEventHandler<HTMLTextAreaElement>;
   onMouseUp?: React.MouseEventHandler<HTMLTextAreaElement>;
   showLineEndings?: boolean;
+  showLineNumbers?: boolean;
   wrap?: boolean;
   highlightPattern?: RegExp;
   query?: string;
   activeIndex?: number | null;
   preserveLineEndings?: boolean;
 }) {
-  const highlight = useMemo(() => withLineEndings(markHighlightedHtml(markPatternHighlightedHtml(messageHtml(text, headers, responsePath), highlightPattern), query, activeIndex), showLineEndings, true), [text, headers, responsePath, showLineEndings, highlightPattern, query, activeIndex]);
+  const { html, style } = useMemo(() => {
+    const source = markPatternHighlightedHtml(messageHtml(text, headers, responsePath), highlightPattern);
+    return decorateLines(markHighlightedHtml(source, query, activeIndex), showLineEndings, showLineNumbers, true);
+  }, [text, headers, responsePath, showLineEndings, showLineNumbers, highlightPattern, query, activeIndex]);
   const overlay = useRef<HTMLPreElement>(null);
   // A textarea draws an empty last line after a trailing line ending; a pre
   // does not. The overlay would then scroll one line less than the textarea,
   // and at the bottom every line drawn would sit one row below its caret and
   // selection. One extra newline gives both the same height in every case.
-  return <div className={`highlight-editor code-wrap-${wrap ? 'on' : 'off'}${containerClassName ? ` ${containerClassName}` : ''}`}>
-    <pre ref={overlay} className="highlight-editor-overlay mono syntax-code" aria-hidden="true"><code dangerouslySetInnerHTML={{ __html: `${highlight}\n` }} /></pre>
+  return <div style={style} className={`highlight-editor code-wrap-${wrap ? 'on' : 'off'}${showLineNumbers ? ' code-numbered' : ''}${containerClassName ? ` ${containerClassName}` : ''}`}>
+    <pre ref={overlay} className="highlight-editor-overlay mono syntax-code" aria-hidden="true"><code dangerouslySetInnerHTML={{ __html: `${html}\n` }} /></pre>
     <UndoableTextarea
       textareaRef={editorRef}
       className={className}
@@ -182,6 +176,7 @@ export function HighlightedBody({
   activeIndex = null,
   offset = 0,
   showLineEndings = false,
+  showLineNumbers = false,
   wrap = true,
   onMatchCount,
 }: {
@@ -194,17 +189,18 @@ export function HighlightedBody({
   activeIndex?: number | null;
   offset?: number;
   showLineEndings?: boolean;
+  showLineNumbers?: boolean;
   wrap?: boolean;
   onMatchCount?: (count: number) => void;
 }) {
   const language = bodyLanguage(headers, text, fallbackMime, responsePath);
   if (text.length >= LARGE_TEXT_THRESHOLD) return <Suspense fallback={<LoadingPane />}>
     <LargeTextView text={text} className={`body mono syntax-code${className ? ` ${className}` : ''}`} language={language}
-      query={query} activeIndex={activeIndex} offset={offset} showLineEndings={showLineEndings} wrap={wrap} onMatchCount={onMatchCount} />
+      query={query} activeIndex={activeIndex} offset={offset} showLineEndings={showLineEndings} showLineNumbers={showLineNumbers} wrap={wrap} onMatchCount={onMatchCount} />
   </Suspense>;
-  return <pre {...selectableTextProps} className={`body mono syntax-code code-wrap-${wrap ? 'on' : 'off'}${className ? ` ${className}` : ''}`}><code>
-    <SyntaxFragment text={text} language={language} query={query} activeIndex={activeIndex} offset={offset} showLineEndings={showLineEndings} />
-  </code></pre>;
+  return <SmallHighlightedMessage text={text} headers={headers} bodySyntax={language}
+    className={`body mono${className ? ` ${className}` : ''}`} query={query} activeIndex={activeIndex}
+    offset={offset} showLineEndings={showLineEndings} showLineNumbers={showLineNumbers} wrap={wrap} />;
 }
 
 export function HighlightedMessage(props: {
@@ -217,6 +213,7 @@ export function HighlightedMessage(props: {
   query?: string;
   activeIndex?: number | null;
   showLineEndings?: boolean;
+  showLineNumbers?: boolean;
   wrap?: boolean;
   highlightPattern?: RegExp;
   /** Reported by the large viewer only, which counts in a worker. */
@@ -246,30 +243,24 @@ function SmallHighlightedMessage({
   responsePath,
   className,
   http = true,
+  bodySyntax,
+  offset = 0,
   query = '',
   activeIndex = null,
   showLineEndings = false,
+  showLineNumbers = false,
   wrap = true,
   highlightPattern,
-}: {
-  text: string;
-  headers: SyntaxHeaders;
-  fallbackMime?: string | null;
-  responsePath?: string | null;
-  className: string;
-  http?: boolean;
-  query?: string;
-  activeIndex?: number | null;
-  showLineEndings?: boolean;
-  wrap?: boolean;
-  highlightPattern?: RegExp;
+}: Parameters<typeof HighlightedMessage>[0] & {
+  bodySyntax?: SyntaxLanguage | null;
+  offset?: number;
 }) {
-  const { separator } = useMemo(() => splitMessage(text), [text]);
-  const html = useMemo(() => {
-    const source = http && separator
-      ? messageHtml(text, headers, responsePath, fallbackMime)
-      : escapeHtml(text);
-    return withLineEndings(markHighlightedHtml(markPatternHighlightedHtml(source, highlightPattern), query, activeIndex), showLineEndings);
-  }, [text, separator, http, headers, responsePath, fallbackMime, query, activeIndex, showLineEndings, highlightPattern]);
-  return <pre {...selectableTextProps} className={`${className} syntax-code code-wrap-${wrap ? 'on' : 'off'}`}><code dangerouslySetInnerHTML={{ __html: html }} /></pre>;
+  const { html, style } = useMemo(() => {
+    const source = bodySyntax !== undefined ? highlightedHtml(text, bodySyntax)
+      : http && splitMessage(text).separator ? messageHtml(text, headers, responsePath, fallbackMime)
+        : escapeHtml(text);
+    const marked = markHighlightedHtml(markPatternHighlightedHtml(source, highlightPattern), query, activeIndex, offset);
+    return decorateLines(marked, showLineEndings, showLineNumbers);
+  }, [text, bodySyntax, http, headers, responsePath, fallbackMime, query, activeIndex, offset, showLineEndings, showLineNumbers, highlightPattern]);
+  return <pre {...selectableTextProps} style={style} className={`${className} syntax-code code-wrap-${wrap ? 'on' : 'off'}${showLineNumbers ? ' code-numbered' : ''}`}><code dangerouslySetInnerHTML={{ __html: html }} /></pre>;
 }

@@ -7,8 +7,9 @@ import { bodyLanguage } from './syntaxLanguage';
 
 // Viewport layout/clipboard needs a real browser. This unit test checks
 // that routing passes the complete source through unchanged.
-vi.mock('./LargeTextView', () => ({ default: ({ text, className, language, bodyStart }: { text: string; className: string; language?: string | null; bodyStart?: number }) =>
-  <div className={className} data-testid="large-text" data-language={language ?? ''} data-body-start={bodyStart ?? 0}>{text}</div> }));
+vi.mock('./LargeTextView', () => ({ default: ({ text, className, language, bodyStart, showLineNumbers }: React.ComponentProps<typeof import('./LargeTextView').default>) =>
+  <div className={className} data-testid="large-text" data-language={language ?? ''} data-body-start={bodyStart ?? 0}
+    data-numbered={showLineNumbers}>{text}</div> }));
 
 afterEach(cleanup);
 
@@ -48,12 +49,14 @@ it('routes oversized HTTP messages to the asynchronous viewer without truncating
     text={source}
     headers={[["Content-Type", "application/javascript"]]}
     className="raw-view"
+    showLineNumbers
   />);
   const view = await screen.findByTestId('large-text');
   expect(view.textContent).toBe(source);
   expect(container.querySelectorAll('.hljs-string')).toHaveLength(0);
   // The asynchronous viewer colours only the body, after the head.
   expect(view.dataset.language).toBe('javascript');
+  expect(view.dataset.numbered).toBe('true');
   expect(source.slice(Number(view.dataset.bodyStart))).toBe(body);
 });
 
@@ -80,7 +83,8 @@ it.each([
 it('labels CRLF, LF and CR without changing selections or search offsets', () => {
   const source = 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nfirst\nsecond\rthird';
   const { container } = render(<HighlightedMessage text={source} headers={[]} className="raw-view"
-    showLineEndings wrap={false} query="second" activeIndex={0} />);
+    showLineEndings showLineNumbers wrap={false} query="second" activeIndex={0} />);
+  expect(container.querySelectorAll('.code-line-number')).toHaveLength(5);
   expect([...container.querySelectorAll('.code-line-ending')].map((node) => node.getAttribute('data-eol')))
     .toEqual(['\\r\\n', '\\r\\n', '\\r\\n', '\\n', '\\r']);
   expect(container.querySelector('.find-current')?.textContent).toBe('second');
@@ -94,7 +98,8 @@ it('labels CRLF, LF and CR without changing selections or search offsets', () =>
 it('aligns editable line endings with textarea normalisation while labelling the original endings', () => {
   const source = 'POST / HTTP/1.1\r\nHost: example.test\r\n\r\nfirst\rsecond\nthird';
   const { container } = render(<HighlightedEditor text={source} headers={[]} className="replay-editor"
-    showLineEndings onChange={() => { throw new Error('A display option must not edit the request'); }} />);
+    showLineEndings showLineNumbers onChange={() => { throw new Error('A display option must not edit the request'); }} />);
+  expect(container.querySelectorAll('.code-line-number')).toHaveLength(6);
   const textarea = container.querySelector('textarea')!;
   expect(container.querySelector('pre')?.textContent).toBe(`${textarea.value}\n`);
   expect([...container.querySelectorAll('.code-line-ending')].map((node) => node.getAttribute('data-eol')))

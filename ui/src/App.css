@@ -1356,6 +1356,7 @@ pre.body,
 
 .request-editor-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 2px 6px;
@@ -2728,6 +2729,67 @@ pre.raw-view:focus-visible {
   cursor: default;
 }
 
+/* Keep an empty inline anchor at each real line start. Its label sits outside
+   the text flow, so soft wraps and tabs line up with the textarea. */
+pre.syntax-code.code-numbered,
+.highlight-editor.code-numbered > pre {
+  padding-left: 0;
+  background-image: linear-gradient(var(--border), var(--border));
+  background-size: 1px 100%;
+  background-position: calc(var(--code-gutter) - 1ch) 0;
+  background-repeat: no-repeat;
+  scroll-padding-left: var(--code-gutter);
+}
+
+.code-numbered code {
+  display: block;
+  padding-left: var(--code-gutter);
+}
+
+/* Give an empty final line a line box, as the editable overlay already does. */
+pre.code-numbered code::after {
+  content: '\200b';
+}
+
+.highlight-editor.code-numbered > textarea {
+  margin-left: var(--code-gutter);
+  width: calc(100% - var(--code-gutter));
+  min-width: 0;
+  padding-left: 0;
+  border-left-color: transparent;
+}
+
+.code-line-number {
+  position: relative;
+  pointer-events: none;
+  user-select: none;
+}
+
+.code-line-number::before {
+  content: attr(data-line);
+  position: absolute;
+  left: calc(-1 * var(--code-gutter));
+  width: calc(var(--code-gutter) - 2ch);
+  text-align: right;
+  color: var(--muted);
+}
+
+.code-numbered.code-wrap-off code {
+  width: max-content;
+  min-width: 100%;
+}
+
+.code-wrap-off .code-line-number {
+  position: sticky;
+  left: var(--code-gutter);
+  z-index: 1;
+}
+
+.code-wrap-off .code-line-number::before {
+  padding-right: 2ch;
+  background: linear-gradient(var(--border), var(--border)) calc(100% - 1ch) 0 / 1px 100% no-repeat var(--bg-sunken);
+}
+
 .code-line-ending::after {
   content: attr(data-eol);
   color: var(--muted);
@@ -3339,7 +3401,7 @@ pre.response-preview-text {
   background: var(--bg-alt);
 }
 
-.intercept-versions button {
+.intercept-versions button:not(.code-display-toggle) {
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -3594,6 +3656,7 @@ pre.response-preview-text {
 
 .response-inspector-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   flex: none;
@@ -8409,6 +8472,17 @@ pre.response-preview-text {
   tab-size: 2;
 }
 .large-text-view .cm-scroller { overscroll-behavior: contain; }
+/* An empty CRLF line retains its CR for copying, but the CR alone has no height. */
+.large-text-view .cm-line { min-height: 1lh; }
+.large-text-view .cm-gutters {
+  background: var(--bg-sunken);
+  border-color: var(--border);
+  color: var(--muted);
+}
+.large-text-view .cm-lineNumbers .cm-gutterElement {
+  min-width: 4ch;
+  padding: 0 1ch;
+}
 .large-text-view:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 .large-text-view .cm-content ::selection { background: var(--accent-dim); }
 
