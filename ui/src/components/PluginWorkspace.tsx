@@ -71,9 +71,12 @@ export function PluginWorkspaceProvider({ children }: { children: ReactNode }) {
   const content = <>
     {tabs.filter(({ key }) => visited.has(key)).map((item) => <Activity key={item.key} mode={active === item.key ? 'visible' : 'hidden'}>
       <PluginFrame plugin={item.plugin} view={item.view} embedded
-        context={request?.mode === 'tab' && request.plugin === item.plugin.name ? request.context : undefined} />
+        context={request?.mode === 'tab' && request.plugin === item.plugin.name && request.view === item.view.id
+          ? request.context : undefined} />
     </Activity>)}
-    {dialog && <PluginDialog item={dialog} context={request?.context} onClose={close} />}
+    {/* Keyed by view: a request for another plugin's dialog gets a new frame
+        rather than handing its context to the document still loaded there. */}
+    {dialog && <PluginDialog key={dialog.key} item={dialog} context={request?.context} onClose={close} />}
   </>;
   return <PluginWorkspaceContext.Provider value={{ tabs, active: selected ? active : null, select, content }}>{children}</PluginWorkspaceContext.Provider>;
 }

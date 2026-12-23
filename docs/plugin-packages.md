@@ -119,6 +119,10 @@ return {"ui": {"view": "main", "mode": "dialog", "context": {"exchange_ids": [fl
 binds the request to the action owner, resolves its current loaded view, and
 passes the JSON context only to that frame. Views use `context.get` to read it
 and `ui.close` to close their dialog. A view cannot open another plugin's UI.
+A tab frame stays loaded between visits, so when an action opens it again the
+host also sends `{type: "lanius.context.changed", context}` to that frame,
+once per open, even when the values are the same as before. Only the view the
+action named is told, and an open without a `context` sends nothing.
 
 Views can call `clipboard.write` with `{text: "..."}` when their manifest
 declares `clipboard.write`. The host uses its cross-platform clipboard writer

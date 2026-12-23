@@ -38,7 +38,7 @@ export function PluginFrame({
   view,
   onClose,
   embedded = false,
-  context = {},
+  context,
 }: {
   plugin: PluginInfo;
   view: PluginUiView;
@@ -61,6 +61,16 @@ export function PluginFrame({
     return watchPluginTheme(send);
   }, []);
 
+  // A retained tab frame keeps running when an action opens it again, so
+  // tell it about the new context instead of waiting for it to ask. Each open
+  // passes a new object, so opening twice with equal values still counts.
+  const shownContext = useRef(context);
+  useEffect(() => {
+    if (context === undefined || context === shownContext.current) return;
+    shownContext.current = context;
+    frame.current?.contentWindow?.postMessage({ type: 'lanius.context.changed', context }, '*');
+  }, [context]);
+
   useEffect(() => {
     const permissions = new Set(plugin.package?.permissions ?? []);
     const receive = async (event: MessageEvent) => {
@@ -74,7 +84,7 @@ export function PluginFrame({
           themeSubscribed.current = true;
           result = readPluginTheme();
         } else if (request.method === 'context.get') {
-          result = context;
+          result = context ?? {};
         } else if (request.method === 'ui.close') {
           onClose?.();
           result = { closed: true };
