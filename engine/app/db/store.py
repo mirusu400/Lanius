@@ -572,6 +572,8 @@ class FlowStore:
             self._read_conn = self._conn
             self._history_conn = self._conn
             self._history_lock = self._lock
+            self._point_conn = self._conn
+            self._point_lock = self._lock
         else:
             uri = Path(self.path).resolve().as_uri() + "?mode=ro"
             self._read_conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
@@ -584,6 +586,13 @@ class FlowStore:
             self._history_conn.row_factory = sqlite3.Row
             self._history_conn.execute("PRAGMA query_only=ON")
             register_search_functions(self._history_conn)
+            # The event loop reads settings for every proxied request. Only
+            # single-row lookups may use this connection, so that a long read
+            # on the one above (endpoints, site paths) never holds them up.
+            self._point_lock = threading.RLock()
+            self._point_conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+            self._point_conn.row_factory = sqlite3.Row
+            self._point_conn.execute("PRAGMA query_only=ON")
 
     def close(self) -> None:
         if self._history_conn is not self._conn:
@@ -592,6 +601,9 @@ class FlowStore:
         if self._read_conn is not self._conn:
             with self._read_lock:
                 self._read_conn.close()
+        if self._point_conn is not self._conn:
+            with self._point_lock:
+                self._point_conn.close()
         with self._lock:
             self._conn.close()
 
@@ -641,7 +653,7 @@ class FlowStore:
         Keep the same connection object for payload stores and capture writers.
         The proxy must be stopped and drained before this method is called.
         """
-        with self._history_lock, self._read_lock, self._lock:
+        with self._history_lock, self._read_lock, self._point_lock, self._lock:
             with contextlib.closing(sqlite3.connect(path)) as source:
                 with source:
                     for key in preserve_settings:
@@ -847,11 +859,12 @@ class FlowStore:
         return row is not None
 
     def get_annotation(self, flow_id: str) -> dict[str, Any] | None:
-        with self._read_lock:
-            exists = self._read_conn.execute("SELECT 1 FROM flows WHERE id = ?", (flow_id,)).fetchone()
+        # Intercept reads this on the event loop for every held message.
+        with self._point_lock:
+            exists = self._point_conn.execute("SELECT 1 FROM flows WHERE id = ?", (flow_id,)).fetchone()
             if exists is None:
                 return None
-            row = self._read_conn.execute(
+            row = self._point_conn.execute(
                 "SELECT bookmarked, color FROM flow_annotations WHERE flow_id = ?", (flow_id,)
             ).fetchone()
         return {"id": flow_id, "bookmarked": bool(row["bookmarked"]) if row else False,
@@ -1885,23 +1898,24 @@ class FlowStore:
 
     # --- settings ---------------------------------------------------------
     def get_setting(self, key: str, default: str | None = None) -> str | None:
-        """Read committed settings without queueing behind a long write.
+        """Read committed settings without queueing behind a long write or read.
 
         Settings are read on the event loop (plugin watcher, request
         checks). Waiting there for the writer lock froze the whole API
-        while a cleanup VACUUM held it for minutes. A thread already
-        inside a write still reads through the writer, so it sees its
-        own uncommitted changes.
+        while a cleanup VACUUM held it for minutes, and waiting for the
+        shared read lock froze it for as long as a slow view was loading.
+        A thread already inside a write still reads through the writer,
+        so it sees its own uncommitted changes.
         """
-        read_conn = getattr(self, "_read_conn", None)
-        if read_conn is None or read_conn is self._conn or self._lock._is_owned():  # type: ignore[attr-defined]
+        point_conn = getattr(self, "_point_conn", None)
+        if point_conn is None or point_conn is self._conn or self._lock._is_owned():  # type: ignore[attr-defined]
             with self._lock:
                 row = self._conn.execute(
                     "SELECT value FROM settings WHERE key = ?", (key,)
                 ).fetchone()
         else:
-            with self._read_lock:
-                row = read_conn.execute(
+            with self._point_lock:
+                row = point_conn.execute(
                     "SELECT value FROM settings WHERE key = ?", (key,)
                 ).fetchone()
         return row["value"] if row else default

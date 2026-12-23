@@ -355,3 +355,35 @@ def test_hash_search_matches_request_number(tmp_path):
         assert len(store.page_summaries(search="12", limit=50)["items"]) > 1
     finally:
         store.close()
+
+
+def test_a_slow_view_does_not_block_settings_or_marks_read_on_the_event_loop(tmp_path):
+    store = FlowStore(tmp_path / "slow-view.sqlite")
+    store.upsert(FlowRecord(id="first", scheme="https", host="a.test", port=443, path="/one"))
+    store.set_setting("test", "old")
+    entered, release = threading.Event(), threading.Event()
+
+    def pause(*_args):
+        entered.set()
+        assert release.wait(timeout=10)
+        return True
+
+    def event_loop_reads():
+        assert store.get_setting("test") == "old"
+        # A change made meanwhile is seen at once.
+        store.set_setting("test", "new")
+        assert store.get_setting("test") == "new"
+        store.patch_annotation("first", {"bookmarked": True})
+        assert store.get_annotation("first")["bookmarked"] is True
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            view = pool.submit(store.page_endpoints, scope_predicate=pause)
+            try:
+                assert entered.wait(timeout=5)
+                pool.submit(event_loop_reads).result(timeout=5)
+            finally:
+                release.set()
+            view.result(timeout=5)
+    finally:
+        store.close()
