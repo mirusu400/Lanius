@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import io
 import json
 import socket
@@ -142,6 +143,37 @@ def test_installs_discovers_and_loads_unsigned_package(tmp_path) -> None:
     assert plugin.meta["package"]["trust"] == "unsigned"
     assert plugin.meta["ui"]["views"][0]["entrypoint"] == "ui/index.html"
     assert manager.registry.list()["actions"][0]["id"] == "acme.demo.hello"
+
+
+def test_package_backend_can_use_from_dot_import(tmp_path) -> None:
+    # ``from . import name`` asks the import system for the top-level package
+    # of the plugin's module name, which used to be missing.
+    files = {
+        "backend/__init__.py": b"""
+from . import helper
+from .tools import answer
+
+def activate(context):
+    context.actions.register('hello', 'Hello', lambda payload: {'hello': helper.NAME, 'answer': answer()})
+""",
+        "backend/helper.py": b"NAME = 'helper'\n",
+        "backend/tools/__init__.py": b"from . import inner\n\ndef answer():\n    return inner.VALUE\n",
+        "backend/tools/inner.py": b"VALUE = 42\n",
+        "ui/index.html": INDEX,
+        "ui/app.js": SCRIPT,
+    }
+    plugin_dir = tmp_path / "plugins"
+    packages = PluginPackageManager(plugin_dir)
+    packages.install(archive_bytes(files=files))
+    manager = PluginManager(plugin_dir, packages=packages)
+    manager.discover()
+    for _ in range(2):  # loading again after a disable purges and re-imports
+        plugin = manager.enable("acme.demo")
+        assert plugin.loaded, plugin.error
+        action = manager.registry.list()["actions"][0]
+        assert action["id"] == "acme.demo.hello"
+        manager.disable("acme.demo")
+    assert importlib.util.find_spec("lanius_plugins") is not None
 
 
 def test_rejects_integrity_mismatch_and_path_traversal(tmp_path) -> None:

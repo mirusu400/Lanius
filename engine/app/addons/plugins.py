@@ -12,12 +12,14 @@ import ast
 import asyncio
 import functools
 import importlib
+import importlib.machinery
 import importlib.util
 import inspect
 import json
 import logging
 import sys
 import traceback
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, List
@@ -224,10 +226,31 @@ def _purge_modules(name: str) -> None:
     importlib.invalidate_caches()
 
 
+PLUGIN_PACKAGE = "lanius_plugins"
+
+
 def _module_name(name: str) -> str:
     """Return a valid, collision-free module name for any manifest plugin ID."""
 
-    return f"lanius_plugins.p_{name.encode('utf-8').hex()}"
+    return f"{PLUGIN_PACKAGE}.p_{name.encode('utf-8').hex()}"
+
+
+def _ensure_plugin_package() -> None:
+    """Register the package every plugin module is named under.
+
+    Plugins are imported as ``lanius_plugins.p_<hex>``, and nothing else
+    creates ``lanius_plugins``. ``from . import helper`` inside a package
+    plugin loads the submodule by its absolute name and then asks the import
+    system for the top-level package, which failed with "No module named
+    'lanius_plugins'". It has no search path, so it cannot import anything by
+    itself.
+    """
+
+    if PLUGIN_PACKAGE not in sys.modules:
+        package = types.ModuleType(PLUGIN_PACKAGE, "Loaded Lanius plugins.")
+        package.__spec__ = importlib.machinery.ModuleSpec(PLUGIN_PACKAGE, None, is_package=True)
+        package.__path__ = []
+        sys.modules[PLUGIN_PACKAGE] = package
 
 
 def _purge_bytecode(path: Path) -> None:
@@ -656,6 +679,7 @@ class PluginManager:
 
     def _import(self, plugin: Plugin) -> Any:
         module_name = _module_name(plugin.name)
+        _ensure_plugin_package()
         self.registry.attach_module_logger(plugin.name, module_name)
         _purge_modules(plugin.name)
         _purge_bytecode(plugin.path)
