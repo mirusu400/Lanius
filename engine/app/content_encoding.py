@@ -73,8 +73,10 @@ def brotli_prefix(data: bytes, limit: int) -> tuple[bytes, bool, bool]:
     pieces: list[bytes] = []
     size = 0
     offset = 0
+    pending = False
     while size <= limit and not decoder.is_finished():
-        if decoder.can_accept_more_data():
+        # can_accept_more_data() can be true while output is still buffered.
+        if not pending and decoder.can_accept_more_data():
             if offset >= len(data):
                 break
             chunk = data[offset:offset + _BROTLI_STEP]
@@ -86,6 +88,7 @@ def brotli_prefix(data: bytes, limit: int) -> tuple[bytes, bool, bool]:
         part = decoder.process(chunk, output_buffer_limit=_BROTLI_STEP)
         pieces.append(part)
         size += len(part)
+        pending = bool(part)
     result = b"".join(pieces)
     if size > limit:
         return result[:limit], True, False

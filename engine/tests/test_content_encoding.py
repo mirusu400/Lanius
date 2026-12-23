@@ -219,3 +219,14 @@ def test_index_and_preview_never_dispatch_unrecognized_compression_to_python_cod
         with pytest.raises(ValueError, match="unsupported content coding"):
             decode_content_prefix(wire, "bz2", 128, input_complete=True)
         fallback.assert_not_called()
+
+
+@pytest.mark.parametrize("size", [1_000, 100_000, 300_000, 2_000_000])
+@pytest.mark.parametrize("quality", [1, 5, 11])
+def test_large_brotli_bodies_are_decoded_completely(size: int, quality: int) -> None:
+    import brotli
+
+    body = (b"<p>some repeated page text</p>\n" * (size // 31 + 1))[:size]
+    wire = brotli.compress(body, quality=quality)
+
+    assert decode_content(wire, "br", max_output_bytes=8 * 1024 * 1024) == body
