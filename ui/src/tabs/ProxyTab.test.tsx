@@ -78,6 +78,8 @@ class MockSocket {
 // Set by the locale test to make the next flow listing fail.
 let failListFlows = false;
 let failClearFlows = false;
+// What the engine reports as held when the intercept state is read.
+let enginePaused: unknown[] = [];
 let clearResponse: Promise<Response> | null = null;
 let paginateHistory = false;
 let importedHistory = false;
@@ -94,6 +96,7 @@ beforeEach(() => {
   clearSelection();
   failListFlows = false;
   failClearFlows = false;
+  enginePaused = [];
   clearResponse = null;
   paginateHistory = false;
   importedHistory = false;
@@ -153,7 +156,7 @@ beforeEach(() => {
             intercept_responses: false,
             host_filter: null,
           },
-          paused: [],
+          paused: enginePaused,
         });
       }
       if (url.includes('/api/flows/missing')) {
@@ -370,6 +373,41 @@ describe('ProxyTab', () => {
     await user.click(screen.getByRole('button', { name: t('proxy.history') }));
     await user.click(screen.getByRole('button', { name: new RegExp(t('proxy.intercept')) }));
     expect((document.querySelector('textarea.intercept-editor') as HTMLTextAreaElement).value).toContain('/after');
+  });
+
+  it('reads the intercept queue again when the engine says events were dropped', async () => {
+    const user = userEvent.setup();
+    render(<ProxyTab />);
+    await screen.findByText('seeded.test');
+    const held = (id: string, path: string) => ({
+      id, phase: 'request', method: 'GET', scheme: 'http', host: 'example.com', port: 80,
+      path, http_version: 'HTTP/1.1', request_headers: [['Host', 'example.com']], request_body: '',
+    });
+    // Seen live, but forwarded elsewhere while this client lagged.
+    MockSocket.instances[0].emit('intercept.paused', held('gone', '/gone'));
+    // Held while this client lagged: its paused event was dropped.
+    enginePaused = [held('missed', '/missed')];
+    MockSocket.instances[0].emit('stream.resync', { dropped: 7 });
+    await user.click(screen.getByRole('button', { name: new RegExp(t('proxy.intercept')) }));
+    const queue = screen.getByLabelText(t('intercept.queueLabel'));
+    await within(queue).findByRole('button', { name: /missed/ });
+    expect(within(queue).queryByRole('button', { name: /gone/ })).toBeNull();
+  });
+
+  it('reads the intercept queue again after the stream reconnects', async () => {
+    const user = userEvent.setup();
+    render(<ProxyTab />);
+    await screen.findByText('seeded.test');
+    const sockets = MockSocket.instances.length;
+    enginePaused = [{
+      id: 'during-outage', phase: 'request', method: 'GET', scheme: 'http', host: 'example.com',
+      port: 80, path: '/outage', http_version: 'HTTP/1.1',
+      request_headers: [['Host', 'example.com']], request_body: '',
+    }];
+    MockSocket.instances[0].onclose?.();
+    await waitFor(() => expect(MockSocket.instances.length).toBeGreaterThan(sockets), { timeout: 3000 });
+    await user.click(screen.getByRole('button', { name: new RegExp(t('proxy.intercept')) }));
+    await within(screen.getByLabelText(t('intercept.queueLabel'))).findByRole('button', { name: /outage/ });
   });
 
   it('keeps the Intercept queue filter when switching Proxy subtabs', async () => {

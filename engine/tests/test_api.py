@@ -698,6 +698,19 @@ def test_websocket_receives_hello_and_events(client) -> None:
         assert event["data"]["id"] == "x"
 
 
+def test_websocket_tells_a_lagging_client_to_resync(client) -> None:
+    broker = client.app.state.broker
+    with client.websocket_connect("ws://127.0.0.1/ws") as ws:
+        assert ws.receive_json()["type"] == "hello"
+        (queue,) = broker._subscribers
+        # Fill the client's queue past its size while it reads nothing.
+        for index in range(queue.maxsize + 3):
+            broker.publish("flow.request", {"id": f"x{index}"})
+        notice = ws.receive_json()
+        assert notice == {"type": "stream.resync", "data": {"dropped": 3}}
+        assert ws.receive_json()["data"]["id"] == "x3"  # oldest kept event
+
+
 def test_websocket_refuses_a_foreign_browser_origin(client) -> None:
     with pytest.raises(WebSocketDisconnect) as refused:
         with client.websocket_connect(

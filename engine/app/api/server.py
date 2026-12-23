@@ -4101,6 +4101,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 while True:
                     event = await queue.get()
+                    # Events dropped while this client lagged were older than
+                    # this one: say so first, so it can read state again.
+                    if dropped := broker.take_dropped(queue):
+                        await websocket.send_json(
+                            {"type": "stream.resync", "data": {"dropped": dropped}}
+                        )
                     await websocket.send_json(event)
             except WebSocketDisconnect:
                 pass

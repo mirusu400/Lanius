@@ -28,6 +28,8 @@ class EventBroker:
         self._queue_size = queue_size
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self.dropped = 0
+        # Events each subscriber lost since it last asked (see take_dropped).
+        self._dropped_by_queue: dict[asyncio.Queue[dict[str, Any]], int] = {}
         # Optional sink used to persist notable events for the Logger tab.
         self.on_publish = on_publish
 
@@ -42,6 +44,15 @@ class EventBroker:
 
     def unsubscribe(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
         self._subscribers.discard(queue)
+        self._dropped_by_queue.pop(queue, None)
+
+    def take_dropped(self, queue: asyncio.Queue[dict[str, Any]]) -> int:
+        """How many events this subscriber lost since the last call.
+
+        A subscriber that lost events cannot rebuild state from the stream
+        alone, so it is told once and can read the current state again.
+        """
+        return self._dropped_by_queue.pop(queue, 0)
 
     def publish(self, event_type: str, data: Any) -> None:
         event = {"type": event_type, "data": data}
@@ -57,6 +68,7 @@ class EventBroker:
                     break
                 except asyncio.QueueFull:
                     self.dropped += 1
+                    self._dropped_by_queue[queue] = self._dropped_by_queue.get(queue, 0) + 1
                     with contextlib.suppress(asyncio.QueueEmpty):
                         queue.get_nowait()
 

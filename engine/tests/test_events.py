@@ -39,6 +39,23 @@ async def test_slow_subscriber_drops_oldest_instead_of_blocking() -> None:
 
 
 @pytest.mark.asyncio
+async def test_each_subscriber_learns_how_many_events_it_lost() -> None:
+    broker = EventBroker(queue_size=2)
+    slow = broker.subscribe()
+    fast = broker.subscribe()
+    for i in range(5):
+        broker.publish("e", {"i": i})
+        if i < 4:
+            await fast.get()  # keeps up
+    assert broker.take_dropped(slow) == 3
+    assert broker.take_dropped(slow) == 0  # reported once
+    assert broker.take_dropped(fast) == 0
+    broker.unsubscribe(slow)
+    broker.publish("e", {"i": 5})
+    assert broker.take_dropped(slow) == 0
+
+
+@pytest.mark.asyncio
 async def test_stream_context_manager_cleans_up() -> None:
     broker = EventBroker()
     async with broker.stream() as q:
