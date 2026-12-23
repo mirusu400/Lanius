@@ -2714,7 +2714,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # write-ahead log) only means the file keeps its size until a later
         # delete or Compact; reporting the delete as failed would be wrong.
         try:
-            await asyncio.to_thread(store.reclaim_space)
+            await asyncio.to_thread(store.release_deleted_space)
         except (OSError, sqlite3.Error):
             logger.warning("deleted requests but could not reclaim their space", exc_info=True)
 

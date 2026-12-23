@@ -543,6 +543,11 @@ class FlowStore:
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        # Lets a delete hand its pages back in short steps instead of a full
+        # VACUUM (release_deleted_space). It must come before the WAL switch,
+        # which writes the header of a new file. An existing project keeps
+        # its mode until its next VACUUM, which then converts it.
+        self._conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
         self._conn.execute("PRAGMA journal_mode=WAL")
         if self.path != ":memory:" and os.name == "posix":
             Path(self.path).chmod(stat.S_IRUSR | stat.S_IWUSR)
@@ -1022,10 +1027,75 @@ class FlowStore:
             live_bytes = self._require_vacuum_space()
             if on_phase:
                 on_phase("vacuuming", live_bytes=live_bytes)
+            # Converts a project from before incremental vacuum.
+            self._conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
             self._conn.execute("VACUUM")
             if on_phase:
                 on_phase("checkpointing")
             self._compact_checkpoint()
+
+    RELEASE_PAGES_PER_STEP = 512
+    RELEASE_PAUSE_SECONDS = 0.005
+
+    def release_deleted_space(self) -> None:
+        """Shrink the file after a delete without stopping capture.
+
+        A full reclaim rebuilds the whole database under the write lock,
+        which stopped capture for over a minute on a large project even when
+        one request was deleted. With incremental vacuum the free pages are
+        handed back in steps of RELEASE_PAGES_PER_STEP (2 MiB at the default
+        page size), and capture writes run between them.
+
+        This frees whole pages only. Pages left partly empty and old search
+        index segments are packed by Compact (reclaim_space), as before.
+        A project from before incremental vacuum gets the full reclaim
+        once, which also converts it.
+        """
+        with self._lock:
+            incremental = int(self._conn.execute("PRAGMA auto_vacuum").fetchone()[0]) == 2
+        if not incremental:
+            self.reclaim_space()
+            return
+        with self._lock:
+            free = int(self._conn.execute("PRAGMA freelist_count").fetchone()[0])
+        # Bounded by what was free at the start: pages freed by later deletes
+        # are left to those deletes.
+        for _ in range(-(-free // self.RELEASE_PAGES_PER_STEP)):
+            with self._lock:
+                # incremental_vacuum frees one page per step of the statement.
+                self._conn.execute(
+                    f"PRAGMA incremental_vacuum({self.RELEASE_PAGES_PER_STEP})"
+                ).fetchall()
+            # The lock is not fair: released and taken straight back, it
+            # kept a waiting capture write out until the last step.
+            time.sleep(self.RELEASE_PAUSE_SECONDS)
+        # The UI reads while capture runs, so one try can land on a read.
+        # Waiting happens outside the lock, so capture is not held up.
+        for _ in range(self.TRUNCATE_ATTEMPTS):
+            with self._lock:
+                if self._truncate_wal_if_idle():
+                    return
+            time.sleep(self.TRUNCATE_RETRY_SECONDS)
+        logger.debug("left the write-ahead log for a later checkpoint: a reader stayed in")
+
+    TRUNCATE_ATTEMPTS = 5
+    TRUNCATE_RETRY_SECONDS = 0.02
+
+    def _truncate_wal_if_idle(self) -> bool:
+        """Move the log back into the file and cut it, unless a reader is in.
+
+        In WAL mode the file only shrinks once a checkpoint has copied
+        everything back, and the log keeps the size the delete grew it to
+        unless truncated, which the project size counts. With a reader in,
+        this gives up at once rather than hold the write lock, and says so.
+        """
+        previous = int(self._conn.execute("PRAGMA busy_timeout").fetchone()[0])
+        self._conn.execute("PRAGMA busy_timeout = 0")
+        try:
+            busy, _, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        finally:
+            self._conn.execute(f"PRAGMA busy_timeout = {previous}")
+        return not busy
 
     def preview_response_cleanup(
         self, filters: BodyCleanupFilter,
