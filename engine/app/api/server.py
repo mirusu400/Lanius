@@ -14,7 +14,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -85,6 +85,7 @@ from ..content_encoding import (
     AUTO_DECOMPRESS_SETTING,
     auto_decompress_enabled,
     content_encoding,
+    decode_content,
     decode_content_prefix,
 )
 from ..decoded_body_cache import DecodedBodyCache
@@ -2406,6 +2407,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             media_type="application/octet-stream",
             headers={"Content-Length": str(total)},
         )
+
+    @app.get("/api/response-download")
+    async def download_response_body(
+        flow_id: str,
+        stage: Literal["recorded", "original", "auto_modified", "modified"] = "recorded",
+    ) -> Response:
+        if stage == "recorded":
+            metadata = await asyncio.to_thread(
+                store.get_body_chunk, flow_id, "response", offset=0, limit=0
+            )
+            if metadata is None or not metadata[1] or metadata[3]:
+                raise HTTPException(status_code=404, detail="Response body is unavailable")
+            _, total, headers, _ = metadata
+            coding = content_encoding(headers)
+            if not coding or coding.lower() in {"identity", "none"}:
+                return await get_flow_body(flow_id, "response", offset=None, limit=None)
+            if total > MAX_DECODED_CHUNK_SOURCE_BYTES:
+                raise HTTPException(status_code=413, detail="Encoded response is too large to decode")
+            result = await asyncio.to_thread(
+                store.get_body_chunk, flow_id, "response", offset=0, limit=total
+            )
+            if result is None or not result[0] or result[1] != total or result[3]:
+                raise HTTPException(status_code=404, detail="Response body is unavailable")
+            body = result[0]
+        else:
+            snapshot = engine.intercept.response_for_download(flow_id, stage)
+            if snapshot is None or not snapshot["body"]:
+                raise HTTPException(status_code=404, detail="Held response body is unavailable")
+            body = snapshot["body"]
+            coding = content_encoding(snapshot["headers"])
+        if coding and coding.lower() not in {"identity", "none"}:
+            if len(body) > MAX_DECODED_CHUNK_SOURCE_BYTES:
+                raise HTTPException(status_code=413, detail="Encoded response is too large to decode")
+            try:
+                decoded = await asyncio.to_thread(
+                    decode_content, body, coding, max_output_bytes=MAX_DECODED_CHUNK_END_BYTES,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=f"Cannot decode response body: {exc}") from exc
+            return Response(content=decoded, media_type="application/octet-stream")
+        return Response(content=body, media_type="application/octet-stream")
 
     decoded_bodies = DecodedBodyCache(DECODED_BODY_CACHE_BYTES)
 

@@ -10,6 +10,7 @@ import { HighlightedMessage } from './SyntaxCode';
 import { messageHeaders } from './syntaxLanguage';
 import { DEFAULT_CODE_DISPLAY, formatMessageBody, type BodyView } from './bodyFormat';
 import { CodeDisplayControls } from './CodeDisplayControls';
+import type { ResponseDownload } from './ResponseDownloadButton';
 import { LoadingPane } from './Spinner';
 import { RawHexView } from './RawHexView';
 import { matchCount } from './searchHighlight';
@@ -34,6 +35,7 @@ export function ResponseInspector({
   raw,
   bodyOmitted,
   bodySize,
+  responseDownload,
   title,
   meta,
   empty,
@@ -44,6 +46,7 @@ export function ResponseInspector({
   raw?: string;
   bodyOmitted?: boolean;
   bodySize?: number;
+  responseDownload?: ResponseDownload;
   title?: string;
   /** Shown beside the title, e.g. status, size and elapsed time. */
   meta?: ReactNode;
@@ -162,7 +165,8 @@ export function ResponseInspector({
       <span className="detail-half-title">{title ?? t('detail.response')}</span>
       {meta}
       {flowId && <CodeDisplayControls value={display} onChange={setDisplay}
-        disabled={view === 'preview' || view === 'hex'} pluginView={!!pluginView} />}
+        disabled={view === 'preview' || view === 'hex'} pluginView={!!pluginView}
+        responseDownload={responseDownload} />}
       {flowId && <div className="view-switch" role="tablist">
         {VIEWS.map((option) => <button
           key={option}

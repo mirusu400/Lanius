@@ -1,5 +1,6 @@
 import { useT } from '../i18n';
 import type { CodeDisplay } from './bodyFormat';
+import { ResponseDownloadButton, type ResponseDownload } from './ResponseDownloadButton';
 
 export function LineNumbersToggle({ pressed, onChange, disabled }: {
   pressed: boolean;
@@ -16,11 +17,12 @@ export function LineNumbersToggle({ pressed, onChange, disabled }: {
   </button>;
 }
 
-export function CodeDisplayControls({ value, onChange, disabled, pluginView }: {
+export function CodeDisplayControls({ value, onChange, disabled, pluginView, responseDownload }: {
   value: CodeDisplay;
   onChange: (display: CodeDisplay) => void;
   disabled?: boolean;
   pluginView: boolean;
+  responseDownload?: ResponseDownload;
 }) {
   const t = useT();
   const { showLineEndings, wrap, showLineNumbers } = value;
@@ -32,6 +34,7 @@ export function CodeDisplayControls({ value, onChange, disabled, pluginView }: {
         <path d="M11 16V4H8a4 4 0 0 0 0 8h3M15 4v12M9 4h8" />
       </svg>
     </button>
+    {responseDownload && <ResponseDownloadButton response={responseDownload} />}
     <button type="button" className="code-display-toggle" aria-label={t('body.wrap')}
       title={t('body.wrap')} aria-pressed={wrap} disabled={disabled}
       onClick={() => onChange({ ...value, wrap: !wrap })}>

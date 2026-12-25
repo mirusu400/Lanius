@@ -61,6 +61,41 @@ pub async fn save_project_file(
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+pub async fn save_response_file(
+    window: tauri::WebviewWindow,
+    flow_id: String,
+    stage: String,
+    default_name: String,
+    title: String,
+) -> Result<Option<String>, String> {
+    let port = crate::api_port();
+    let token = crate::api_token().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let selected = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title(title)
+            .set_file_name(default_name)
+            .blocking_save_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let path = selected.into_path().map_err(|error| error.to_string())?;
+        let mut url = reqwest::Url::parse("http://127.0.0.1/api/response-download")
+            .map_err(|error| error.to_string())?;
+        url.query_pairs_mut()
+            .append_pair("flow_id", &flow_id)
+            .append_pair("stage", &stage);
+        let endpoint = format!("{}?{}", url.path(), url.query().unwrap_or_default());
+        save_engine_file(&path, port, &token, &endpoint, "Response download")?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 fn save_to_path(
     path: &Path,
     port: u16,

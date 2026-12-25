@@ -476,6 +476,10 @@ export function ReplayTabView() {
             : undefined}
           bodyOmitted={active.response?.body_omitted}
           bodySize={active.response?.size}
+          responseDownload={active.response && !active.response.body_omitted
+            && (active.response.body_captured_size ?? active.response.size) > 0
+            ? { flowId: active.response.id, headers: active.response.headers, path: active.response.path ?? activeUrl }
+            : undefined}
           raw={active.response
             ? renderResponseText(active.response, (count) =>
                 count === null

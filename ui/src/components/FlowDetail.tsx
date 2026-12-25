@@ -36,6 +36,7 @@ import { useShortcuts } from '../useShortcut';
 import { UndoableInput } from './UndoableText';
 import { copyTextToClipboard } from '../clipboard';
 import { CodeDisplayControls } from './CodeDisplayControls';
+import type { ResponseDownload } from './ResponseDownloadButton';
 import { LoadingPane } from './Spinner';
 import { selectedText } from './textDocument';
 import { selectAllText } from './selectAllText';
@@ -165,6 +166,7 @@ function Half({
   pluginViews = [],
   side,
   extraControls,
+  responseDownload,
 }: {
   title: string;
   note?: string | null;
@@ -176,6 +178,7 @@ function Half({
   body: string;
   bodyOmitted?: boolean;
   bodyRemoved?: boolean;
+  responseDownload?: ResponseDownload;
   bodySize?: number;
   bodyCapturedSize?: number;
   bodyPreviewSize?: number;
@@ -359,7 +362,8 @@ function Half({
           </div>
         )}
         <CodeDisplayControls value={display} onChange={setDisplay}
-          disabled={view === 'preview' || view === 'hex'} pluginView={!!pluginView} />
+          disabled={view === 'preview' || view === 'hex'} pluginView={!!pluginView}
+          responseDownload={responseDownload} />
         <div className="view-switch" role="tablist">
           {views.filter((option): option is BuiltInView => !isPluginViewKey(option)).map((option) => (
             <button
@@ -850,6 +854,11 @@ export function FlowDetailView({ flow, searchQuery = '', onSentToReplay, splitSt
       body={detail?.response_body ?? ''}
       bodyOmitted={detail?.response_body_omitted}
       bodyRemoved={detail?.response_body_removed}
+      responseDownload={flow.type === 'http' && !(detail?.response_body_omitted ?? flow.response_body_omitted)
+        && !detail?.response_body_removed
+        && (detail?.response_body_captured_size ?? flow.response_size) > 0
+        ? { flowId: flow.id, headers: detail?.response_headers, path: flow.path, mime: flow.response_mime }
+        : undefined}
       bodySize={detail?.response_size}
       bodyCapturedSize={detail?.response_body_captured_size}
       bodyPreviewSize={detail?.response_body_preview_size}

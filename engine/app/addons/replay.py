@@ -331,6 +331,7 @@ def render_raw(
         "http_mode": record.http_mode,
         "upstream_http_version": record.upstream_http_version,
         "response_http_version": record.response_http_version,
+        "path": record.path,
         "status_code": record.status_code,
         "reason": record.reason,
         "headers": record.response_headers or [],

@@ -2059,6 +2059,7 @@ pub fn run() {
             diagnostics::save_diagnostics_bundle,
             cookie_export::save_cookie_exporter,
             project_export::save_project_file,
+            project_export::save_response_file,
             close_ready,
             cancel_close,
             hold_close,

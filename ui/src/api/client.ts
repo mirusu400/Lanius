@@ -257,6 +257,27 @@ export async function getFlowBodyBytes(
   return new Uint8Array(await res.arrayBuffer());
 }
 
+export type ResponseDownloadStage = 'recorded' | 'original' | 'auto_modified' | 'modified';
+
+export async function saveResponseBody(
+  flowId: string, stage: ResponseDownloadStage, defaultName: string, title: string,
+): Promise<void> {
+  const internals = shell();
+  if (internals) {
+    await internals.invoke('save_response_file', { flowId, stage, defaultName, title });
+    return;
+  }
+  const query = new URLSearchParams({ flow_id: flowId, stage });
+  const res = await apiFetch(`/api/response-download?${query}`);
+  if (!res.ok) throw new Error(await errorDetail(res));
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = defaultName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export function patchFlowAnnotation(
   id: string, changes: { bookmarked?: boolean; annotation_color?: import('./types').HistoryColor | null },
 ): Promise<{ id: string; bookmarked: boolean; annotation_color: import('./types').HistoryColor | null }> {

@@ -150,6 +150,7 @@ export interface PausedFlow {
   reason?: string;
   response_headers?: [string, string][];
   response_body?: string;
+  response_body_size?: number;
   in_scope?: boolean;
   bookmarked?: boolean;
   annotation_color?: HistoryColor | null;
@@ -169,6 +170,7 @@ export interface PausedResponseVariant {
   reason: string;
   headers: [string, string][];
   body: string;
+  body_size?: number;
 }
 
 export interface FlowEdits {

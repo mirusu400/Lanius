@@ -60,6 +60,18 @@ const tcpFlow: FlowSummary = {
   comment: '3 messages',
 };
 
+it('downloads a history asset from the response toolbar', async () => {
+  const invoke = vi.fn().mockResolvedValue(null);
+  vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+  render(<FlowDetailView flow={{ ...httpFlow, path: '/asset.jpg' }} />);
+  const button = await screen.findByRole('button', { name: t('body.downloadResponse') });
+  expect(button.previousElementSibling?.getAttribute('aria-label')).toBe(t('body.showLineEndings'));
+  await userEvent.click(button);
+  expect(invoke).toHaveBeenCalledWith('save_response_file', expect.objectContaining({
+    flowId: httpFlow.id, stage: 'recorded', defaultName: 'asset.jpg',
+  }));
+});
+
 beforeEach(() => {
   resetTabs();
   resetTarget();

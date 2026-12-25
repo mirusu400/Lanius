@@ -10,6 +10,7 @@ export interface ReplayResponse {
   http_mode?: HttpMode | null;
   upstream_http_version?: string | null;
   response_http_version?: string | null;
+  path?: string | null;
   id: string;
   status_code: number | null;
   reason: string | null;

@@ -116,6 +116,7 @@ def paused_payload(
         payload.update(
             status_code=resp.status_code,
             reason=resp.reason,
+            response_body_size=len(resp.raw_content or b""),
             response_headers=[[k, v] for k, v in resp.headers.items(multi=True)],
             response_body=charset.decode_body(
                 resp.headers.get("content-type"), response_body
@@ -149,6 +150,7 @@ def _response_variant(value: dict[str, Any], auto_decompress: bool) -> dict[str,
         (entry for name, entry in headers if name.lower() == "content-type"), None
     )
     return {
+        "body_size": len(value.get("body") or b""),
         "http_version": str(value.get("http_version") or "HTTP/1.1"),
         "status_code": int(value.get("status_code") or 0),
         "reason": str(value.get("reason") or ""),
@@ -210,6 +212,18 @@ class InterceptAddon:
             self._paused_payload(f, phase)
             for f, phase in self.paused.values()
         ]
+
+    def response_for_download(self, flow_id: str, stage: str) -> dict[str, Any] | None:
+        entry = self.paused.get(flow_id)
+        if entry is None or entry[1] != "response":
+            return None
+        flow, _ = entry
+        response = flow.response
+        if response is None:
+            return None
+        key = {"original": RESPONSE_ORIGINAL, "auto_modified": RESPONSE_AUTO_MODIFIED}.get(stage)
+        snapshot = flow.metadata.get(key) if key is not None else None
+        return snapshot if isinstance(snapshot, dict) else response_snapshot(response)
 
     def _paused_payload(self, flow: http.HTTPFlow, phase: Phase) -> dict[str, Any]:
         payload = paused_payload(flow, phase, auto_decompress=self._auto_decompress())

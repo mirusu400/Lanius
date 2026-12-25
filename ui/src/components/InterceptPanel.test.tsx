@@ -63,6 +63,22 @@ afterEach(() => {
 });
 
 describe('InterceptPanel', () => {
+  it('downloads the selected held response version without forwarding it', async () => {
+    const invoke = vi.fn().mockResolvedValue(null);
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+    const held: PausedFlow = {
+      ...pausedFlow, phase: 'response', status_code: 200, response_body_size: 16,
+      response_headers: [['Content-Type', 'application/zip']],
+    };
+    render(<InterceptPanel rules={rules} paused={[held]} onToggle={() => {}} onResolved={() => {}} />);
+    await userEvent.click(screen.getByRole('tab', { name: t('intercept.view.original') }));
+    await userEvent.click(screen.getByRole('button', { name: t('body.downloadResponse') }));
+    expect(invoke).toHaveBeenCalledWith('save_response_file', expect.objectContaining({
+      flowId: held.id, stage: 'original', defaultName: 'original.zip',
+    }));
+    expect(calls.some(({ url }) => url.includes('/forward'))).toBe(false);
+  });
+
   it('sends the held draft to Replay and Fuzzer through shortcuts without forwarding it', () => {
     render(<InterceptPanel rules={rules} paused={[pausedFlow]} onToggle={() => {}} onResolved={() => {}} />);
     const draft = 'POST /edited HTTP/1.1\nHost: example.com\n\nchanged';

@@ -11,6 +11,7 @@ from unittest import mock
 
 import pytest
 from fastapi.testclient import TestClient
+from mitmproxy.test import tflow, tutils
 from starlette.websockets import WebSocketDisconnect
 
 from app.api.server import (
@@ -23,6 +24,7 @@ from app.config import Settings
 from app.content_encoding import decode_content_prefix
 from app.db.store import FlowRecord, FlowStore
 from app.lockdown import PROJECT_SETTING, SCOPE_EGRESS_SETTING
+from app.response_history import ORIGINAL, snapshot
 from app.tls_trust import TRUSTED_CA_SETTING
 from .test_database_import import make_backup
 
@@ -638,6 +640,35 @@ def test_full_text_search_anchor_and_raw_body_endpoint(client) -> None:
     assert bounded.content == b"needle"
     assert bounded.headers["x-lanius-body-total"] == str(len(b"\xffneedle-tail"))
     assert client.get("/api/flows?cursor=invalid").status_code == 422
+
+
+@pytest.mark.parametrize("coding", [None, "gzip"])
+def test_download_response_preserves_full_binary_asset(client, coding) -> None:
+    body = bytes(range(256)) * 4097
+    headers = [("Content-Type", "image/jpeg")]
+    captured = body
+    if coding:
+        headers.append(("Content-Encoding", coding))
+        captured = gzip.compress(body)
+    seed(client, "asset", response_headers=headers, response_body=captured, response_size=len(captured))
+    reply = client.get("/api/response-download", params={"flow_id": "asset"})
+    assert reply.status_code == 200
+    assert reply.headers["content-type"] == "application/octet-stream"
+    assert reply.content == body
+
+
+def test_download_intercept_uses_the_selected_response_snapshot(client) -> None:
+    flow = tflow.tflow(resp=tutils.tresp(content=b"\x00\xfforiginal"))
+    flow.metadata[ORIGINAL] = snapshot(flow.response)
+    flow.response.raw_content = b"\x00\xfemodified"
+    intercept = client.app.state.engine.intercept
+    intercept.paused[flow.id] = (flow, "response")
+    for stage, expected in (("original", b"\x00\xfforiginal"), ("modified", b"\x00\xfemodified")):
+        reply = client.get("/api/response-download", params={"flow_id": flow.id, "stage": stage})
+        assert reply.status_code == 200
+        assert reply.content == expected
+    intercept.paused.pop(flow.id)
+    assert client.get("/api/response-download", params={"flow_id": flow.id, "stage": "modified"}).status_code == 404
 
 
 def test_flow_list_preserves_boolean_summary_fields(client) -> None:

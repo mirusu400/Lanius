@@ -15,7 +15,7 @@ import { OpenBrowserButton } from './OpenBrowserButton';
 import { MatchReplaceButton } from './MatchReplaceDialog';
 import { HighlightedEditor } from './SyntaxCode';
 import { DEFAULT_CODE_DISPLAY } from './bodyFormat';
-import { LineNumbersToggle } from './CodeDisplayControls';
+import { CodeDisplayControls, LineNumbersToggle } from './CodeDisplayControls';
 import { ContextMenu, useContextMenu } from './ContextMenu';
 import { encodeMenuItems, replaceRange } from './encodeMenu';
 import { useCodegenMenu } from './useCodegenMenu';
@@ -124,7 +124,7 @@ export function InterceptPanel({
   const drafts = controlledDrafts ?? localDrafts;
   const setDrafts = onDraftsChange ?? setLocalDrafts;
   const [stage, setStage] = useState<'original' | 'auto_modified' | 'modified'>('modified');
-  const [showLineNumbers, setShowLineNumbers] = useState(DEFAULT_CODE_DISPLAY.showLineNumbers);
+  const [display, setDisplay] = useState(DEFAULT_CODE_DISPLAY);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Message | null>(null);
   const menu = useContextMenu<HeldMenuTarget>();
@@ -165,9 +165,12 @@ export function InterceptPanel({
         port: current.request_variants[stage].port,
       }
     : current;
+  const responseVariant = stage !== 'modified' ? current?.response_variants?.[stage] : undefined;
+  const responseSize = responseVariant?.body_size ?? responseVariant?.body.length
+    ?? current?.response_body_size ?? current?.response_body?.length ?? 0;
   const shownHeaders = current?.phase === 'request'
     ? (stage !== 'modified' ? current.request_variants?.[stage]?.headers : null) ?? current.request_headers
-    : (stage !== 'modified' ? current?.response_variants?.[stage]?.headers : null) ?? current?.response_headers ?? [];
+    : responseVariant?.headers ?? current?.response_headers ?? [];
 
   useEffect(() => {
     const keys = new Set(paused.map((flow) => `${flow.id}:${flow.phase}`));
@@ -502,7 +505,15 @@ export function InterceptPanel({
                     <span className="spacer" />
                     {stage !== 'modified' && <span className="muted">{t('intercept.readOnly')}</span>}
                     {dirty && <span className="muted">{t('intercept.forwardUsesModified')}</span>}
-                    <LineNumbersToggle pressed={showLineNumbers} onChange={setShowLineNumbers} disabled={!!pluginView} />
+                    {current.phase === 'response' ? (
+                      <CodeDisplayControls value={display} onChange={setDisplay} disabled={!!pluginView} pluginView={!!pluginView}
+                        responseDownload={responseSize > 0
+                          ? { flowId: current.id, stage, headers: shownHeaders, path: current.path }
+                          : undefined} />
+                    ) : (
+                      <LineNumbersToggle pressed={display.showLineNumbers} disabled={!!pluginView}
+                        onChange={(showLineNumbers) => setDisplay({ ...display, showLineNumbers })} />
+                    )}
                     <RequestShareButtons onExport={exportHeld} />
                   </div>
                   {pluginView ? <div className="intercept-editor-shell">
@@ -517,7 +528,7 @@ export function InterceptPanel({
                     <HighlightedEditor
                       className="intercept-editor mono"
                       text={shown}
-                      showLineNumbers={showLineNumbers}
+                      showLineNumbers={display.showLineNumbers}
                       historyKey={`${currentKey}:${stage}`}
                       onChange={changeDraft}
                       editorRef={editorRef}
@@ -525,6 +536,8 @@ export function InterceptPanel({
                       label={t('intercept.editor')}
                       headers={shownHeaders}
                       responsePath={current.path}
+                      showLineEndings={current.phase === 'response' && display.showLineEndings}
+                      wrap={current.phase !== 'response' || display.wrap}
                     />
                   </div>}
                 </>

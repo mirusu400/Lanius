@@ -97,6 +97,18 @@ const editor = () => {
 };
 
 describe('ReplayTab', () => {
+  it('downloads the recorded response from Replay with its filename', async () => {
+    const invoke = vi.fn().mockResolvedValue(null);
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+    sendToReplay({ ...flow, path: '/asset.woff2' });
+    render(<ReplayTabView />);
+    await userEvent.click(await screen.findByRole('button', { name: t('replay.send') }));
+    await userEvent.click(await screen.findByRole('button', { name: t('body.downloadResponse') }));
+    expect(invoke).toHaveBeenCalledWith('save_response_file', expect.objectContaining({
+      flowId: 'r1', stage: 'recorded', defaultName: 'asset.woff2',
+    }));
+  });
+
   it('opens the request on the editable Raw view', async () => {
     sendToReplay(flow);
     render(<ReplayTabView />);
