@@ -6,6 +6,8 @@ import time
 import threading
 
 import sqlite3
+from dataclasses import replace
+
 import pytest
 
 from app.db import schema
@@ -713,9 +715,67 @@ def test_clear_rebuilds_search_index_without_losing_other_project_data(tmp_path)
     reopened.close()
 
 
+def _project_state(store: FlowStore) -> dict[str, list[tuple]]:
+    """Every table and trigger, without the full-text index's own storage."""
+    schema_rows = store._conn.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
+    state = {"schema": [tuple(row) for row in schema_rows]}
+    for kind, name, _ in schema_rows:
+        if kind == "table" and not name.startswith(("sqlite_", "flow_search")):
+            state[name] = sorted((tuple(row) for row in store._conn.execute(f'SELECT * FROM "{name}"')), key=repr)
+    return state
+
+
+def test_clear_leaves_the_same_project_as_deleting_every_flow(tmp_path) -> None:
+    stores = [FlowStore(tmp_path / name) for name in ("clear.sqlite", "rows.sqlite")]
+    flows = [
+        make_record("a", started_at=1, duration_ms=5.0),
+        make_record("b", started_at=2, status_code=404, method="POST", path="/api/items/7"),
+        make_record("c", started_at=3, status_code=None, error="reset", host="other.test"),
+        make_record(
+            "d", started_at=4, path="/app.js", response_body=b"shared" * 500,
+            response_headers=[("Content-Type", "text/javascript")],
+        ),
+    ]
+    for store in stores:
+        store.set_setting("keep-me", "yes")
+        store.upsert_many([replace(flow) for flow in flows])
+        store.patch_annotation("a", {"bookmarked": True})
+        for table in store.FLOW_DERIVED_TABLES:
+            assert store._conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0], table
+
+    cleared, by_row = stores
+    cleared.clear()
+    with by_row._conn:
+        by_row._conn.execute("DELETE FROM flows")
+    assert _project_state(cleared) == _project_state(by_row)
+
+    # The triggers are back: later captures count, and can be deleted again.
+    for store in stores:
+        store.upsert_many([replace(flow) for flow in flows])
+    assert _project_state(cleared) == _project_state(by_row)
+    for store in stores:
+        assert store.delete(["a", "b", "c", "d"]) == 4
+    assert _project_state(cleared) == _project_state(by_row)
+    for store in stores:
+        store.close()
+
+
+def test_clear_does_not_run_the_triggers_for_each_flow(tmp_path) -> None:
+    store = FlowStore(tmp_path / "clear.sqlite")
+    store.upsert_many([make_record(str(i), started_at=i) for i in range(50)])
+    statements: list[str] = []
+    store._conn.set_trace_callback(statements.append)
+    store.clear()
+    store._conn.set_trace_callback(None)
+    # SQLite reports the statement again for every trigger it starts.
+    assert statements.count("DELETE FROM flows") == 1
+    store.close()
+
+
 def test_failed_clear_restores_history_and_search(tmp_path) -> None:
     store = FlowStore(tmp_path / "clear-failure.sqlite")
     store.upsert(make_record("keep", request_body=b"still-searchable"))
+    before = _project_state(store)
 
     def deny_recreate(action: int, _arg1: str | None, _arg2: str | None,
                       _db: str | None, _trigger: str | None) -> int:
@@ -728,6 +788,7 @@ def test_failed_clear_restores_history_and_search(tmp_path) -> None:
     finally:
         store._conn.set_authorizer(None)
 
+    assert _project_state(store) == before
     assert store.count() == 1
     assert store.page_summaries(search="still-searchable")["items"][0]["id"] == "keep"
     store.close()

@@ -560,3 +560,85 @@ class TestIncrementalRelease:
         assert response.json() == {"deleted": 1}
         assert store.get("0") is None
         assert "could not reclaim" in caplog.text
+
+
+class TestReleaseAfterClear:
+    """Clear leaves little behind, so rebuilding the file beats handing back
+    every free page in steps, which took minutes on a large project."""
+
+    def _statements(self, store: FlowStore) -> list[str]:
+        statements: list[str] = []
+        store._conn.set_trace_callback(statements.append)
+        try:
+            store.release_cleared_space()
+        finally:
+            store._conn.set_trace_callback(None)
+        return statements
+
+    def test_a_cleared_project_is_rebuilt(self, tmp_path) -> None:
+        db = tmp_path / "big.sqlite"
+        store = FlowStore(db)
+        _big_project(store)
+        before = db.stat().st_size
+        store.clear()
+        store.upsert(FlowRecord(id="new", method="GET", host="b.test", path="/", started_at=1))
+        statements = self._statements(store)
+        assert "VACUUM" in statements
+        assert not any("incremental_vacuum" in sql for sql in statements)
+        assert db.stat().st_size < before / 4
+        assert store._conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
+        assert [item["id"] for item in store.page_summaries(search="b.test")["items"]] == ["new"]
+        store.close()
+
+    def test_a_project_with_much_other_data_is_released_in_steps(self, tmp_path, monkeypatch) -> None:
+        db = tmp_path / "big.sqlite"
+        store = FlowStore(db)
+        _big_project(store)
+        before = db.stat().st_size
+        store.clear()
+        monkeypatch.setattr(FlowStore, "REBUILD_MAX_LIVE_BYTES", 0)
+        statements = self._statements(store)
+        assert "VACUUM" not in statements
+        assert db.stat().st_size < before / 4
+        store.close()
+
+    def test_a_reader_does_not_hold_up_the_clear(self, tmp_path) -> None:
+        db = tmp_path / "big.sqlite"
+        store = FlowStore(db)
+        _big_project(store)
+        store.clear()
+        reader = sqlite3.connect(db)
+        try:
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM flows").fetchone()
+            started = time.monotonic()
+            assert "VACUUM" not in self._statements(store)
+            # Waiting on the reader would take the 5 s busy timeout.
+            assert time.monotonic() - started < 3.0
+        finally:
+            reader.close()
+        store.close()
+
+    def test_a_failed_rebuild_falls_back_to_steps(self, tmp_path, monkeypatch) -> None:
+        db = tmp_path / "big.sqlite"
+        store = FlowStore(db)
+        _big_project(store)
+        before = db.stat().st_size
+        store.clear()
+
+        def no_space() -> None:
+            raise OSError("too little free disk")
+
+        monkeypatch.setattr(store, "reclaim_space", no_space)
+        store.release_cleared_space()
+        assert db.stat().st_size < before / 4
+        store.close()
+
+    def test_through_the_api(self, client) -> None:
+        store = client.app.state.store
+        _big_project(store)
+        db = Path(store.path)
+        before = db.stat().st_size
+        assert client.delete("/api/flows").json() == {"ok": True}
+        assert store.count() == 0
+        assert db.stat().st_size < before / 4
