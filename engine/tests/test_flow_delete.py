@@ -602,21 +602,32 @@ class TestReleaseAfterClear:
         assert db.stat().st_size < before / 4
         store.close()
 
-    def test_a_reader_does_not_hold_up_the_clear(self, tmp_path) -> None:
+    @pytest.mark.parametrize("log_merged", [False, True])
+    def test_a_reader_does_not_hold_up_the_clear(self, tmp_path, log_merged) -> None:
         db = tmp_path / "big.sqlite"
         store = FlowStore(db)
         _big_project(store)
+        before = db.stat().st_size
+        store._conn.execute("PRAGMA wal_autocheckpoint = 0")
         store.clear()
+        if log_merged:
+            # A reader that starts now does not use the log, so cutting the
+            # log still works and only the rebuild itself meets the reader.
+            store._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         reader = sqlite3.connect(db)
         try:
             reader.execute("BEGIN")
             reader.execute("SELECT count(*) FROM flows").fetchone()
             started = time.monotonic()
-            assert "VACUUM" not in self._statements(store)
+            store.release_cleared_space()
             # Waiting on the reader would take the 5 s busy timeout.
             assert time.monotonic() - started < 3.0
         finally:
             reader.close()
+        assert store._conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+        # The file is cut once a checkpoint can copy everything back.
+        store._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        assert db.stat().st_size < before / 4
         store.close()
 
     def test_a_failed_rebuild_falls_back_to_steps(self, tmp_path, monkeypatch) -> None:

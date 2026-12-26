@@ -1109,14 +1109,15 @@ class FlowStore:
 
         Little is left by then, so rebuilding the file is much faster than
         handing back every free page in steps. The rebuild holds the write
-        lock, so it is only used while the remaining data is small and no
-        reader is in the way.
+        lock, so it is only used while the remaining data is small, and
+        gives up at once when a reader is in the way.
         """
         with self._lock:
             live_bytes, _ = self._vacuum_space(self._conn)
-            if live_bytes <= self.REBUILD_MAX_LIVE_BYTES and self._truncate_wal_if_idle():
+            if live_bytes <= self.REBUILD_MAX_LIVE_BYTES:
                 try:
-                    self.reclaim_space()
+                    with self._without_waiting():
+                        self.reclaim_space()
                     return
                 except (OSError, sqlite3.Error):
                     logger.debug("could not rebuild the cleared project", exc_info=True)
@@ -1133,13 +1134,19 @@ class FlowStore:
         unless truncated, which the project size counts. With a reader in,
         this gives up at once rather than hold the write lock, and says so.
         """
+        with self._without_waiting():
+            busy, _, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        return not busy
+
+    @contextlib.contextmanager
+    def _without_waiting(self) -> Iterator[None]:
+        """Fail at once instead of waiting for other connections."""
         previous = int(self._conn.execute("PRAGMA busy_timeout").fetchone()[0])
         self._conn.execute("PRAGMA busy_timeout = 0")
         try:
-            busy, _, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            yield
         finally:
             self._conn.execute(f"PRAGMA busy_timeout = {previous}")
-        return not busy
 
     def preview_response_cleanup(
         self, filters: BodyCleanupFilter,
