@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## [0.10.0] — Remote MCP, Hex body editing and leaner projects
+
+See the [v0.10.0 release notes](docs/releases/v0.10.0.md) for downloads and installation notes. Changes since v0.9.0:
 
 - Let agents on other machines use MCP: Settings → AI agents can open an
   MCP-only listener on a chosen bind address (picked like a proxy listener).
@@ -11,9 +13,40 @@
   The startup screen's Advanced panel can require the token and open the
   remote listener for the session before a project opens, like the startup
   proxy listener. The endpoint list in Settings shows one address per line.
+- Edit Replay request bodies as bytes in a Hex editor with overwrite and
+  insert modes, keep CRLF and LF line endings in Raw edits, and encode
+  Inspector selections as hex or percent-encoded URL text.
+- Store byte-identical static responses once, shrink the HTTP History search
+  index, and compact a project by removing recorded response bodies or by
+  indexing metadata only. Deletes return free pages in steps instead of a
+  full VACUUM, so proxied traffic no longer waits behind them.
+- Show in-progress responses in HTTP History, search by request number with
+  `#123`, download captured response bodies, highlight large bodies, load
+  later chunks of compressed bodies, apply captured stylesheets to HTML
+  previews, and show line numbers in HTTP message editors by default.
+- Update an existing macOS or Linux installation from one command, and keep
+  manual update links and the update command available in Settings.
+- Route Fuzzer runs by the rendered Host header and allow a manual
+  Content-Length in Replay and Fuzzer; the Lockdown scope guard refuses the
+  latter with 423.
+- Plugin SDK 1.8: navigate the window, open a flow in HTTP History and capture
+  the window as a PNG on every desktop OS, also over MCP. Package backends can
+  use `from . import`, and an open plugin tab is told when an action gives it
+  a new context.
+- End traffic, save captures and checkpoint the project before the engine
+  stops on close, project switch and update, without freezing the window.
+- Resync the Proxy tab when stream events were lost, compare texts in a Web
+  Worker with bounded time and memory, and merge live Fuzzer results from
+  their events instead of re-reading the run.
+- Configure the proxy listener and MCP on the startup screen before a project
+  opens, save a temporary project under a name, and browse for system capture
+  executables.
+- Add anonymous usage analytics, off by default and asked once on first
+  launch. Nothing is recorded or sent while Lockdown Mode is effective.
 - Settings: each setting is now its own panel, and sub-headings inside a
   panel are separated by a rule, so long groups such as Proxy and MCP are
   easier to scan than with a hairline between sections.
+- Update parse5 (GHSA-wp8c-jm64-5g84) and Vite to patched releases.
 
 ## [0.9.0] — WebSocket inspection, verified installers and safer boundaries
 

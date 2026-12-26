@@ -90,6 +90,7 @@ export default defineConfig({
     'releases/v0.7.0.md': 'releases/v0-7-0.md',
     'releases/v0.8.0.md': 'releases/v0-8-0.md',
     'releases/v0.9.0.md': 'releases/v0-9-0.md',
+    'releases/v0.10.0.md': 'releases/v0-10-0.md',
   },
   cleanUrls: true,
   sitemap: {
@@ -178,6 +179,7 @@ export default defineConfig({
           text: 'Notes',
           items: [
             { text: 'Theme Palette Sources', link: '/theme-sources' },
+            { text: 'Release 0.10.0', link: '/releases/v0-10-0' },
             { text: 'Release 0.9.0', link: '/releases/v0-9-0' },
             { text: 'Release 0.8.0', link: '/releases/v0-8-0' },
             { text: 'Release 0.7.0', link: '/releases/v0-7-0' },
