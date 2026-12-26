@@ -804,18 +804,42 @@ class FlowStore:
             )
             self._conn.commit()
 
+    # Everything the delete triggers on flows would empty. flow_totals keeps
+    # its single row, and flow_request_sequence survives a clear on purpose.
+    FLOW_DERIVED_TABLES = (
+        "flow_history", "flow_annotations", "flow_response_bodies",
+        "flow_status_stats", "flow_method_stats", "flow_site_stats", "flow_path_stats",
+        "flow_endpoint_keys", "flow_endpoint_stats",
+        "flow_endpoint_status_stats", "flow_endpoint_query_stats",
+    )
+
     def clear(self) -> None:
         with self._lock:
             # Deleting rows through the FTS trigger re-tokenizes each old body.
             # A few large captures can keep Clear busy for minutes. Drop the
             # entire search index first, then rebuild it empty in the same
             # transaction so a failed clear restores both history and search.
+            # The other triggers update the lists and counters once per flow,
+            # so set them aside too and empty those tables directly.
             # sqlite3's context manager does not begin a transaction for DDL.
             self._conn.execute("BEGIN IMMEDIATE")
             with self._conn:
                 for statement in DROP_SEARCH:
                     self._conn.execute(statement)
-                self._conn.execute("DELETE FROM flows")
+                triggers = self._conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'trigger'"
+                    " AND tbl_name IN ('flows', 'flow_endpoint_keys') ORDER BY rowid"
+                ).fetchall()
+                for trigger in triggers:
+                    self._conn.execute(f'DROP TRIGGER "{trigger["name"]}"')
+                for table in ("flows", *self.FLOW_DERIVED_TABLES):
+                    self._conn.execute(f"DELETE FROM {table}")
+                self._conn.execute(
+                    "UPDATE flow_totals SET flows = 0, bytes = 0, duration_sum = 0,"
+                    " duration_count = 0, errors = 0, pending = 0"
+                )
+                for trigger in triggers:
+                    self._conn.execute(trigger["sql"])
                 for statement in CREATE_CONFIGURED_SEARCH:
                     self._conn.execute(statement)
 
@@ -1078,6 +1102,27 @@ class FlowStore:
             time.sleep(self.TRUNCATE_RETRY_SECONDS)
         logger.debug("left the write-ahead log for a later checkpoint: a reader stayed in")
 
+    REBUILD_MAX_LIVE_BYTES = 16 * 1024 * 1024
+
+    def release_cleared_space(self) -> None:
+        """Shrink the file after History is cleared.
+
+        Little is left by then, so rebuilding the file is much faster than
+        handing back every free page in steps. The rebuild holds the write
+        lock, so it is only used while the remaining data is small, and
+        gives up at once when a reader is in the way.
+        """
+        with self._lock:
+            live_bytes, _ = self._vacuum_space(self._conn)
+            if live_bytes <= self.REBUILD_MAX_LIVE_BYTES:
+                try:
+                    with self._without_waiting():
+                        self.reclaim_space()
+                    return
+                except (OSError, sqlite3.Error):
+                    logger.debug("could not rebuild the cleared project", exc_info=True)
+        self.release_deleted_space()
+
     TRUNCATE_ATTEMPTS = 5
     TRUNCATE_RETRY_SECONDS = 0.02
 
@@ -1089,13 +1134,19 @@ class FlowStore:
         unless truncated, which the project size counts. With a reader in,
         this gives up at once rather than hold the write lock, and says so.
         """
+        with self._without_waiting():
+            busy, _, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        return not busy
+
+    @contextlib.contextmanager
+    def _without_waiting(self) -> Iterator[None]:
+        """Fail at once instead of waiting for other connections."""
         previous = int(self._conn.execute("PRAGMA busy_timeout").fetchone()[0])
         self._conn.execute("PRAGMA busy_timeout = 0")
         try:
-            busy, _, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            yield
         finally:
             self._conn.execute(f"PRAGMA busy_timeout = {previous}")
-        return not busy
 
     def preview_response_cleanup(
         self, filters: BodyCleanupFilter,

@@ -2750,13 +2750,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         return spec
 
-    async def reclaim_space_after_delete() -> None:
+    async def reclaim_space_after_delete(release: Callable[[], None]) -> None:
         # The rows are already gone when this runs. A vacuum that cannot
         # run (too little free disk for its copy, or a reader holding the
         # write-ahead log) only means the file keeps its size until a later
         # delete or Compact; reporting the delete as failed would be wrong.
         try:
-            await asyncio.to_thread(store.release_deleted_space)
+            await asyncio.to_thread(release)
         except (OSError, sqlite3.Error):
             logger.warning("deleted requests but could not reclaim their space", exc_info=True)
 
@@ -2764,7 +2764,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def clear_flows() -> dict[str, Any]:
         # Captures accepted before Clear must not reappear after deletion.
         await engine.capture.clear_history()
-        await reclaim_space_after_delete()
+        await reclaim_space_after_delete(store.release_cleared_space)
         broker.publish("flows.cleared", {})
         return {"ok": True}
 
@@ -2810,7 +2810,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Deleting is for saving space, and sqlite keeps the pages
             # unless asked. Done here so the file shrinks when the user
             # expects it to.
-            await reclaim_space_after_delete()
+            await reclaim_space_after_delete(store.release_deleted_space)
             broker.publish("flows.deleted", {"count": deleted})
         return {"deleted": deleted}
 
