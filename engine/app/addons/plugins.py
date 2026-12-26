@@ -343,6 +343,16 @@ class PluginManager:
         """
         return self.safe_mode or self.lockdown_enabled()
 
+    def has_hook(self, name: str) -> bool:
+        """Whether a loaded plugin implements this mitmproxy hook."""
+        from mitmproxy.addonmanager import traverse
+
+        return any(
+            callable(getattr(addon, name, None))
+            for plugin in self.plugins.values()
+            for addon in traverse(plugin.objects)
+        )
+
     @property
     def suspended_reason(self) -> str:
         if self.safe_mode:

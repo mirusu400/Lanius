@@ -23,6 +23,7 @@ from ..response_history import (
     remember_auto_modified as remember_response_auto_modified,
     remember_original as remember_response_original,
 )
+from .capture import STREAMED_KEY
 
 Phase = Literal["request", "response"]
 Target = Literal["url", "headers", "body", "message"]
@@ -207,10 +208,15 @@ class MatchReplaceAddon:
             # automatic stage and edits made in Intercept/plugins later.
             remember_auto_modified(flow)
 
+    def wants_response(self) -> bool:
+        return any(rule.enabled and rule.phase == "response" for rule in self.rules)
+
     def response(self, flow: http.HTTPFlow) -> None:
-        if flow.response is None or not any(
-            rule.enabled and rule.phase == "response" for rule in self.rules
-        ):
+        # The client already has a streamed response. A rule enabled meanwhile
+        # would only make History differ from what was sent.
+        if STREAMED_KEY in flow.metadata:
+            return
+        if flow.response is None or not self.wants_response():
             self._apply(flow, "response")
             return
         remember_response_original(flow)

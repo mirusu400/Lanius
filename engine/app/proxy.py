@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from mitmproxy import options
+from mitmproxy import http, options
 from mitmproxy.proxy.mode_specs import ProxyMode
 from mitmproxy.proxy.server import ConnectionHandler
 from mitmproxy.tools.dump import DumpMaster
@@ -323,7 +323,9 @@ class ProxyEngine:
         self.egress_pin.on_revoked = self._egress_pin_revoked
         self.egress_pin_guard = EgressPinAddon(self.egress_pin, broker)
         self._pin_closing: set[asyncio.Task[None]] = set()
-        self.capture = CaptureAddon(store, broker, self.scope)
+        self.capture = CaptureAddon(
+            store, broker, self.scope, needs_body=self._needs_response_body
+        )
         self.match_replace = MatchReplaceAddon(store, broker)
         self.intercept = InterceptAddon(
             broker,
@@ -738,6 +740,15 @@ class ProxyEngine:
         self.plugins.load_enabled()
         self._reorder_capture_last(master)
         return master
+
+    def _needs_response_body(self, flow: http.HTTPFlow) -> bool:
+        """Whether a feature or plugin may read or edit this response."""
+        return (
+            self.intercept.wants_response(flow)
+            or self.match_replace.wants_response()
+            or self.scanner.wants_response()
+            or self.plugins.has_hook("response")
+        )
 
     def _reorder_capture_last(self, master: DumpMaster | None = None) -> None:
         """Analyze and persist final traffic content after user plugins.
