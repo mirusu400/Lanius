@@ -211,6 +211,11 @@ previews. Proxy forwarding remains complete. The setting is saved with the
 project and takes effect on new captures immediately. Existing captures and
 imported backups are not trimmed automatically.
 
+A media response over the limit is passed to the client as it arrives instead
+of after the full download. This needs a Content-Length header and is not used
+while response Intercept, a response Match & Replace rule, a passive scanner or
+a plugin with a `response` hook is active, since those need the whole body.
+
 ## System capture
 
 Some applications never look at the system proxy. Lanius can capture them at

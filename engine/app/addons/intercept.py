@@ -26,6 +26,7 @@ from ..response_history import (
     ORIGINAL as RESPONSE_ORIGINAL,
     snapshot as response_snapshot,
 )
+from .capture import STREAMED_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -192,8 +193,13 @@ class InterceptAddon:
         if self.rules.intercept_requests and _matches(self.rules, flow):
             self._hold(flow, "request")
 
+    def wants_response(self, flow: http.HTTPFlow) -> bool:
+        return self.rules.intercept_responses and _matches(self.rules, flow)
+
     def response(self, flow: http.HTTPFlow) -> None:
-        if self.rules.intercept_responses and _matches(self.rules, flow):
+        # A streamed response has already reached the client, so there is
+        # nothing left to edit if Intercept was turned on meanwhile.
+        if STREAMED_KEY not in flow.metadata and self.wants_response(flow):
             self._hold(flow, "response")
 
     # --- control API ------------------------------------------------------
