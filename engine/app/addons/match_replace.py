@@ -11,6 +11,7 @@ from typing import Any, Literal, cast
 
 from mitmproxy import http
 from mitmproxy.connection import Client, Server
+from mitmproxy.net.http import url as http_url
 
 from .. import charset
 from ..content_encoding import decode_content, encode_content
@@ -239,7 +240,7 @@ def apply_rules(
         if not rule.enabled or rule.phase != phase:
             continue
         if rule.target == "url":
-            flow.request.url = rule.substitute(flow.request.pretty_url)
+            _replace_url(flow.request, rule)
         elif rule.target == "headers":
             message = flow.request if phase == "request" else flow.response
             if message is not None:
@@ -266,7 +267,9 @@ def apply_rules(
                     text = charset.decode_body(media_type, content)
                     replaced = rule.substitute(text)
                     if replaced != text:
-                        encoded = charset.encode(replaced, charset.charset_of(media_type, content))
+                        encoded = charset.encode_like(
+                            replaced, text, content, charset.charset_of(media_type, content)
+                        )
                         message.raw_content = encode_content(encoded, message.headers.get("content-encoding"))
                         if "transfer-encoding" not in message.headers:
                             message.headers["content-length"] = str(len(message.raw_content))
@@ -306,9 +309,9 @@ def parse_message(
     message: http.Message, phase: Phase, raw: str, original_content: bytes
 ) -> http.Message:
     """Parse a replacement into a copy, leaving live traffic intact on error."""
-    normalized = raw.replace("\r\n", "\n")
-    head, separator, body = normalized.partition("\n\n")
-    lines = head.split("\n")
+    # Only the head is split into lines: line endings in the body are data.
+    separator = re.search(r"\r?\n\r?\n", raw)
+    lines = re.split(r"\r?\n", raw[: separator.start()] if separator else raw)
     start = lines[0].strip()
     if phase == "request":
         parts = start.split()
@@ -351,7 +354,7 @@ def parse_message(
         updated.http_version = parts[0]
         updated.status_code = status
         updated.reason = parts[2] if len(parts) > 2 else ""
-    body_text = body if separator else ""
+    body_text = raw[separator.end() :] if separator else ""
     original_encoding = charset.charset_of(
         message.headers.get("content-type"), original_content
     )
@@ -361,11 +364,16 @@ def parse_message(
     if body_text == original_text:
         # A header-only change must preserve binary bodies byte for byte.
         body_bytes = original_content
+        if not original_content and phase == "response":
+            # HEAD and 304 describe a body they do not carry.
+            return updated
     else:
         if charset.encode(original_text, original_encoding) != original_content:
             raise MatchReplaceError("cannot rewrite a binary body as text")
+        new_type = updated.headers.get("content-type")
+        same_type = new_type == message.headers.get("content-type")
         body_bytes = charset.encode(
-            body_text, charset.charset_of(updated.headers.get("content-type"), None)
+            body_text, original_encoding if same_type else charset.charset_of(new_type, None)
         )
     updated.raw_content = encode_content(body_bytes, updated.headers.get("content-encoding"))
     if "transfer-encoding" not in updated.headers:
@@ -401,6 +409,21 @@ def preview(raw: str, phase: str, values: list[dict[str, Any]]) -> str:
     assert message is not None
     after = render_message(message, selected, _rule_content(message))
     return raw if before == after else after
+
+
+def _replace_url(request: http.Request, rule: MatchReplaceRule) -> None:
+    before = request.pretty_url
+    after = rule.substitute(before)
+    if after == before:
+        return
+    # pretty_url names the Host header, which can differ from the server the
+    # request goes to. Move the request only when the rule changed that part.
+    if http_url.parse(after)[:3] == http_url.parse(before)[:3]:
+        # Taken from the text: parsing would drop an empty query.
+        path = re.sub(r"^[^/?#]*", "", after.partition("://")[2])
+        request.path = path if path.startswith("/") else f"/{path}"
+    else:
+        request.url = after
 
 
 def _replace_headers(headers: Any, rule: MatchReplaceRule) -> None:

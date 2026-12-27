@@ -281,6 +281,31 @@ def encode(text: str, charset: str = DEFAULT_CHARSET) -> bytes:
         return text.encode(DEFAULT_CHARSET)
 
 
+def encode_like(
+    text: str, shown: str, original: bytes, declared: str, charset: str | None = None
+) -> bytes:
+    """Encode an edited body without changing the parts nobody edited.
+
+    ``shown`` is the text ``original`` was decoded to. ``decode`` falls back
+    when a body is mislabelled or binary, and writing that text in the
+    declared charset would then change every character outside ASCII.
+    ``charset`` is the one to use when the edit changed the declaration.
+    """
+    charset = charset or declared
+    if encode(shown, declared) == original:
+        return encode(text, charset)
+    if shown.encode(DEFAULT_CHARSET, "replace") == original:
+        return encode(text, DEFAULT_CHARSET if charset == declared else charset)
+    if shown.encode("latin-1", "replace") != original:
+        return encode(text, charset)
+    # One character per byte. Characters above that range were typed.
+    return re.sub(
+        r"[^\x00-\xff]+",
+        lambda match: encode(match.group(), charset).decode("latin-1"),
+        text,
+    ).encode("latin-1")
+
+
 def decode_body(content_type: str | None, body: bytes | None) -> str:
     """Decode using whatever the message says about itself."""
     return decode(body, charset_of(content_type, body))

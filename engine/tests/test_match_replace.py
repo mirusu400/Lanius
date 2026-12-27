@@ -219,3 +219,92 @@ def test_message_edit_preserves_all_gzip_members(addon):
     flow.request.headers["Content-Encoding"] = "gzip"
     addon.request(flow)
     assert gzip.decompress(flow.request.raw_content) == b"after tail"
+
+
+def _request(host: str, **more):
+    flow = tflow.tflow(req=tutils.treq(host="127.0.0.1", port=8000, path=b"/a?", **more), resp=False)
+    flow.request.headers["Host"] = host
+    return flow
+
+
+def test_url_rule_leaves_other_requests_alone(addon) -> None:
+    addon.replace_rules([{"target": "url", "match": "no-such-text", "replace": "x"}])
+    flow = _request("admin.internal")
+    before = flow.request.get_state()
+    addon.request(flow)
+    assert flow.request.get_state() == before
+
+
+def test_url_rule_on_the_path_keeps_the_destination(addon) -> None:
+    addon.replace_rules([{"target": "url", "match": "/a?", "replace": "/b?"}])
+    flow = _request("admin.internal")
+    addon.request(flow)
+    assert (flow.request.host, flow.request.port, flow.request.path) == ("127.0.0.1", 8000, "/b?")
+    assert flow.request.headers["Host"] == "admin.internal"
+
+
+def test_url_rule_can_still_change_the_destination(addon) -> None:
+    addon.replace_rules([{"target": "url", "match": "old.test", "replace": "new.test:81"}])
+    flow = tflow.tflow(req=tutils.treq(host="old.test", port=80, path=b"/a"), resp=False)
+    flow.request.headers["Host"] = "old.test"
+    addon.request(flow)
+    assert (flow.request.host, flow.request.port, flow.request.path) == ("new.test", 81, "/a")
+    assert flow.request.headers["Host"] == "new.test:81"
+
+
+@pytest.mark.parametrize("content", [
+    b"\x89PNG\r\n\x1a\n\x00\xff http://a.test \xfe",
+    "<p>한글 http://a.test</p>".encode() + b"\xff",
+])
+def test_body_rule_changes_only_the_match_in_a_binary_body(addon, content) -> None:
+    addon.replace_rules([{"phase": "response", "target": "body", "match": "http://", "replace": "https://"}])
+    flow = tflow.tflow(resp=tutils.tresp(content=content))
+    addon.response(flow)
+    assert flow.response.raw_content == content.replace(b"http://", b"https://")
+
+
+def test_message_rule_keeps_the_charset_of_a_meta_tag(addon) -> None:
+    page = '<meta charset="euc-kr">한글 before'
+    addon.replace_rules([{"phase": "response", "target": "message", "match": "before", "replace": "after"}])
+    flow = tflow.tflow(resp=tutils.tresp(content=page.encode("euc-kr")))
+    flow.response.headers["Content-Type"] = "text/html"
+    addon.response(flow)
+    assert flow.response.raw_content == page.replace("before", "after").encode("euc-kr")
+
+
+def test_message_rule_keeps_the_length_of_a_head_response(addon) -> None:
+    addon.replace_rules([{"phase": "response", "target": "message", "match": "X-Old", "replace": "X-New"}])
+    flow = tflow.tflow(resp=tutils.tresp(content=b""))
+    flow.response.headers["X-Old"] = "1"
+    flow.response.headers["Content-Length"] = "5000"
+    addon.response(flow)
+    assert flow.response.headers["X-New"] == "1"
+    assert flow.response.headers["Content-Length"] == "5000"
+
+
+@pytest.mark.parametrize(("content_type", "content", "expected"), [
+    ("text/html; charset=euc-kr", "한글 before".encode(), "한글 새".encode()),
+    ("text/html; charset=euc-kr", "한글 before".encode("euc-kr"), "한글 새".encode("euc-kr")),
+    ("image/png", b"\x89\xff before", b"\x89\xff " + "새".encode()),
+])
+def test_body_rules_write_the_charset_the_body_really_uses(
+    addon, content_type, content, expected
+) -> None:
+    addon.replace_rules([{"phase": "response", "target": "body", "match": "before", "replace": "새"}])
+    flow = tflow.tflow(resp=tutils.tresp(content=content))
+    flow.response.headers["Content-Type"] = content_type
+    addon.response(flow)
+    assert flow.response.raw_content == expected
+
+
+@pytest.mark.parametrize("content", [
+    b'--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nhi\n\r\n--b--\r\n',
+    b"\x89PNG\r\n\x1a\n\x00\xff",
+])
+def test_message_rule_on_a_header_keeps_body_line_endings(addon, content) -> None:
+    addon.replace_rules([{"target": "message", "match": "X-Old", "replace": "X-New"}])
+    flow = tflow.tflow(req=tutils.treq(content=content), resp=False)
+    flow.request.headers["X-Old"] = "1"
+    addon.request(flow)
+    assert flow.request.headers["X-New"] == "1"
+    assert flow.request.raw_content == content
