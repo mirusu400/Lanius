@@ -97,6 +97,23 @@ History details and Replay results display the actual server direction protocol.
 Older captures have no recorded upstream protocol; their request-line version
 alone does not establish how Lanius connected to the server.
 
+## Strict header validation
+
+**Settings > Proxy > Strict header validation** controls whether mitmproxy
+refuses malformed HTTP headers or relays them. It is off by default: some
+servers return HTTP/2 header values with leading or trailing whitespace (for
+example a `Set-Cookie` ending in a space), which browsers accept but strict
+RFC 9113 validation rejects. With validation on, such a response is dropped and
+the flow shows only the request and an `HTTP/2 protocol error`.
+
+Turning it on restores mitmproxy's default. That also refuses ambiguous HTTP/1
+framing, such as a message carrying both `Content-Length` and
+`Transfer-Encoding`, which protects a forwarding proxy from request smuggling.
+Lanius sits between your own browser and the servers under test, so it
+defaults to showing the traffic as sent. The setting applies immediately to
+proxy traffic, Replay and Fuzzer without closing connections. It is saved in
+the project database and included in exports.
+
 ## Observed public IP
 
 **Settings > Proxy > Observed public IP** can keep an audit trail of the

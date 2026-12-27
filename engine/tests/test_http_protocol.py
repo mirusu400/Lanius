@@ -24,7 +24,7 @@ from .test_tls_trust import certificate, pem
 
 
 @asynccontextmanager
-async def origin(tmp_path, *, http2=True, hold=None):
+async def origin(tmp_path, *, http2=True, hold=None, headers=()):
     ca = certificate()
     leaf, key = certificate(ca=False, issuer=ca)
     cert_path, key_path = tmp_path / 'server.pem', tmp_path / 'key.pem'
@@ -41,7 +41,7 @@ async def origin(tmp_path, *, http2=True, hold=None):
         active.add(task)
         try:
             if writer.get_extra_info('ssl_object').selected_alpn_protocol() == 'h2':
-                conn = H2Connection(config=H2Configuration(client_side=False, header_encoding='utf-8'))
+                conn = H2Connection(config=H2Configuration(client_side=False, header_encoding='utf-8', validate_outbound_headers=False, normalize_outbound_headers=False))
                 conn.initiate_connection()
                 writer.write(conn.data_to_send())
                 bodies = {}
@@ -55,7 +55,7 @@ async def origin(tmp_path, *, http2=True, hold=None):
                         elif isinstance(event, StreamEnded):
                             received.append(('HTTP/2.0', bodies[event.stream_id]))
                             body = b'HTTP/2.0'
-                            conn.send_headers(event.stream_id, [(':status', '200'), ('content-length', str(len(body)))])
+                            conn.send_headers(event.stream_id, [(':status', '200'), ('content-length', str(len(body))), *headers])
                             conn.send_data(event.stream_id, body, end_stream=True)
                     writer.write(conn.data_to_send())
                     await writer.drain()
@@ -72,7 +72,8 @@ async def origin(tmp_path, *, http2=True, hold=None):
                     if hold is not None and b' /slow ' in head:
                         await hold.wait()
                     payload = version.encode()
-                    writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: ' + str(len(payload)).encode() + b'\r\n\r\n' + payload)
+                    extra = ''.join(f'{name}: {value}\r\n' for name, value in headers).encode()
+                    writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: ' + str(len(payload)).encode() + b'\r\n' + extra + b'\r\n' + payload)
                     await writer.drain()
                     if version == 'HTTP/1.0':
                         break

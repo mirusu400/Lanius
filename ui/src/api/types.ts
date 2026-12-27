@@ -1026,6 +1026,11 @@ export interface TlsInsecureState {
   enabled: boolean;
 }
 
+/** Whether mitmproxy refuses malformed headers instead of relaying them (off by default). */
+export interface HeaderValidationState {
+  enabled: boolean;
+}
+
 export interface TlsTrustState {
   system_trust: 'macos' | 'windows' | 'linux' | 'certifi';
   certificates: {

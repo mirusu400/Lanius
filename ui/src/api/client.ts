@@ -511,6 +511,14 @@ export function setHttpProtocol(mode: import('./types').HttpMode): Promise<{ mod
   return request('/api/http-protocol', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ mode }) });
 }
 
+export function getHeaderValidation(): Promise<import('./types').HeaderValidationState> {
+  return request('/api/header-validation');
+}
+
+export function setHeaderValidation(enabled: boolean): Promise<import('./types').HeaderValidationState> {
+  return request('/api/header-validation', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ enabled }) });
+}
+
 export function getReplayBodyHex(payload: {
   headers: [string, string][];
   body: string;

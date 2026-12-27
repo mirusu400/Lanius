@@ -2036,6 +2036,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (ValueError, ProxyStartError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/header-validation")
+    async def header_validation_state() -> dict[str, bool]:
+        return {"enabled": engine.strict_header_validation()}
+
+    @app.put("/api/header-validation")
+    async def set_header_validation(payload: dict[str, Any]) -> dict[str, bool]:
+        enabled = payload.get("enabled")
+        if not isinstance(enabled, bool):
+            raise HTTPException(status_code=422, detail="enabled must be a boolean")
+        return await engine.set_strict_header_validation(enabled)
+
     @app.get("/api/listener")
     async def listener() -> dict[str, Any]:
         return engine.listener_state()

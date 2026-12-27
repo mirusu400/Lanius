@@ -12,6 +12,7 @@ import { BrowserHelpSection } from "./settings/BrowserHelpSection";
 import { BrowserSection } from "./settings/BrowserSection";
 import { CookieImportSection } from "./settings/CookieImportSection";
 import { HttpProtocolSection } from "./settings/HttpProtocolSection";
+import { HeaderValidationSection } from "./settings/HeaderValidationSection";
 import { BodyDisplaySection } from "./settings/BodyDisplaySection";
 import { CaptureStorageSection } from "./settings/CaptureStorageSection";
 import { CaSection } from "./settings/CaSection";
@@ -140,6 +141,7 @@ export function SettingsTab({ project, onSaveProject, onSwitchProject, switching
     'tls-exceptions': <TlsExceptionsSection />,
     'body-display': <BodyDisplaySection />,
     'http-protocol': <HttpProtocolSection />,
+    'header-validation': <HeaderValidationSection />,
     'match-replace': <MatchReplaceSection />,
     engine: <EngineSection />,
     capture: <CaptureSection />,

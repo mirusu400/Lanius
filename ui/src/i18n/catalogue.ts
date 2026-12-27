@@ -216,6 +216,9 @@ const en = {
   'httpProtocol.http11': 'Force HTTP/1.1',
   'httpProtocol.http2': 'Force HTTP/2',
   'httpProtocol.actual': 'Sent to server: {version}',
+  'headerValidation.section': 'Strict header validation',
+  'headerValidation.toggle': 'Refuse malformed HTTP headers from clients and servers',
+  'headerValidation.help': 'Off by default so Lanius relays what the server sent. Some servers return HTTP/2 header values with leading or trailing whitespace, and strict validation drops the whole response with “HTTP/2 protocol error”. Turning it on restores mitmproxy’s default, which also refuses ambiguous HTTP/1 framing such as conflicting Content-Length and Transfer-Encoding headers. Applies immediately to proxy traffic, Replay and Fuzzer.',
   'bodyDisplay.section': 'HTTP body display',
   'bodyDisplay.help':
     'Decode bodies with Content-Encoding (gzip, deflate, Brotli, or Zstandard) for History, Intercept, Replay, and Fuzzer. Requests are encoded again before sending.',
@@ -2078,6 +2081,9 @@ const ko: Catalogue = {
   'httpProtocol.http11': 'HTTP/1.1 강제',
   'httpProtocol.http2': 'HTTP/2 강제',
   'httpProtocol.actual': '서버 전송: {version}',
+  'headerValidation.section': '엄격한 헤더 검증',
+  'headerValidation.toggle': '클라이언트와 서버의 잘못된 HTTP 헤더 거부',
+  'headerValidation.help': '기본값은 꺼짐이며, 이때 Lanius는 서버가 보낸 내용을 그대로 중계합니다. 일부 서버는 HTTP/2 헤더 값 앞뒤에 공백을 붙여 보내는데, 엄격한 검증을 켜면 그런 응답 전체가 “HTTP/2 protocol error”로 버려집니다. 켜면 mitmproxy 기본 동작으로 돌아가며 Content-Length와 Transfer-Encoding이 충돌하는 등 모호한 HTTP/1 프레이밍도 거부합니다. 프록시 트래픽, Replay, Fuzzer에 즉시 적용됩니다.',
   'bodyDisplay.section': 'HTTP 본문 표시',
   'bodyDisplay.help':
     'History, Intercept, Replay, Fuzzer에서 Content-Encoding(gzip, deflate, Brotli, Zstandard) 본문을 자동으로 압축 해제합니다. 전송할 때는 다시 올바르게 압축합니다.',

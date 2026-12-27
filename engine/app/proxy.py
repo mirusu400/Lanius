@@ -696,6 +696,9 @@ class ProxyEngine:
                 self.store.get_setting(TRUSTED_CA_SETTING) or "",
             ),
             ssl_verify_upstream_trusted_confdir=linux_ca_dir(),
+            # mitmproxy's default drops a whole HTTP/2 response over a header
+            # value with a trailing space, which browsers accept (#47).
+            validate_inbound_headers=self.strict_header_validation(),
         )
         if sys.platform == "darwin":
             master.addons.add(MacOSSystemTrustAddon(
@@ -1071,6 +1074,35 @@ class ProxyEngine:
     CAPTURE_SETTING = "local_capture_spec"
     TLS_PROFILE_SETTING = "tls_profile"
     TLS_CIPHERS_SETTING = "tls_ciphers"
+    HEADER_VALIDATION_SETTING = "strict_header_validation"
+
+    def strict_header_validation(self) -> bool:
+        """Whether mitmproxy refuses malformed headers instead of relaying them.
+
+        Off by default: the proxy exists to show what the server sent, and
+        hyper-h2's RFC 9113 checks reject responses browsers accept, such as
+        a Set-Cookie value ending in whitespace. Strict mode is mitmproxy's
+        own default and also refuses ambiguous HTTP/1 framing.
+        """
+        return self.store.get_setting(self.HEADER_VALIDATION_SETTING) == "1"
+
+    async def set_strict_header_validation(self, enabled: bool) -> dict[str, bool]:
+        state = {"enabled": enabled}
+        if enabled != self.strict_header_validation():
+            if enabled:
+                self.store.set_setting(self.HEADER_VALIDATION_SETTING, "1")
+            else:
+                self.store.delete_setting(self.HEADER_VALIDATION_SETTING)
+            # mitmproxy reads the option per message and copies it into the
+            # shared h2 configuration on each new connection, so a running
+            # proxy takes the change without a restart.
+            if self.master is not None:
+                self.master.options.update(validate_inbound_headers=enabled)
+            logger.info(
+                "strict header validation %s", "enabled" if enabled else "disabled"
+            )
+        self.broker.publish("engine.header_validation_changed", state)
+        return state
 
     def http_protocol_state(self) -> dict[str, str]:
         return {"mode": project_mode(self.store)}
