@@ -35,6 +35,7 @@ import { useCodegenMenu } from '../components/useCodegenMenu';
 import { toSendPayload } from './replayModel';
 import { PayloadPicker } from '../components/PayloadPicker';
 import { RequestEditor } from '../components/RequestEditor';
+import { textareaOffsetToRaw } from '../components/textLineEndings';
 import { UndoableInput } from '../components/UndoableText';
 import { Split } from '../components/Split';
 import { ResponseInspector } from '../components/ResponseInspector';
@@ -58,6 +59,11 @@ const PAYLOAD_MARKERS = /\{\{[\s\S]*?\}\}/g;
 const RESULT_FLUSH_MS = 100;
 // At most one full read of a run this often when live events were lost.
 const RESYNC_MIN_MS = 2000;
+
+/** Mark a textarea selection, whose offsets count a CRLF as one character. */
+function markSelection(template: string, start: number, end: number): string {
+  return addMarker(template, textareaOffsetToRaw(template, start), textareaOffsetToRaw(template, end));
+}
 
 export function FuzzerTab() {
   const t = useT();
@@ -380,9 +386,7 @@ function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
         label: t('fuzzer.addMarker'),
         needsSelection: true,
         onSelect: (_selection, editor) =>
-          setTemplate(
-            addMarker(template, editor.selectionStart, editor.selectionEnd),
-          ),
+          setTemplate(markSelection(template, editor.selectionStart, editor.selectionEnd)),
       },
       {
         label: t('fuzzer.clearMarkers'),
@@ -392,18 +396,18 @@ function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
       // it is an action you ask for and can undo.
       {
         label: t('body.format'),
-        onSelect: (_selection, editor) => {
-          const next = formatMessageBody(editor.value, 'pretty');
-          if (next !== editor.value) setTemplate(next);
+        onSelect: () => {
+          const next = formatMessageBody(template, 'pretty');
+          if (next !== template) setTemplate(next);
         },
       },
       {
         label: t('body.minify'),
-        onSelect: (_selection, editor) => {
-          const { head, separator, body } = splitMessage(editor.value);
+        onSelect: () => {
+          const { head, separator, body } = splitMessage(template);
           if (!separator) return;
           const next = `${head}${separator}${minify(body)}`;
-          if (next !== editor.value) setTemplate(next);
+          if (next !== template) setTemplate(next);
         },
       },
     ],
@@ -456,7 +460,7 @@ function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
       ? { start: editor.selectionStart, end: editor.selectionEnd }
       : selectionRef.current;
     if (end <= start) return;
-    setTemplate(addMarker(template, start, end));
+    setTemplate(markSelection(template, start, end));
     selectionRef.current = { start: 0, end: 0 };
   };
 
@@ -614,6 +618,7 @@ function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
               highlightPattern={PAYLOAD_MARKERS}
               value={template}
               onChange={setTemplate}
+              preserveLineEndings
               onContextMenu={editorMenu.open}
               onSelectionChange={rememberSelection}
               pluginLocation="fuzzer"

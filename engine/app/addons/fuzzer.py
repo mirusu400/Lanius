@@ -379,11 +379,12 @@ def validate_target(url: str, template: str, use_host_header: bool = False) -> N
 
 def parse_request_template(url: str, text: str, use_host_header: bool = False) -> dict[str, Any]:
     """Parse raw HTTP text (markers already substituted) into a send payload."""
-    normalized = text.replace("\r\n", "\n")
-    separator = normalized.find("\n\n")
-    head = (normalized if separator == -1 else normalized[:separator]).split("\n")
+    # Only the head is split into lines. Line endings in the body are data:
+    # a multipart body is not valid without its CRLF.
+    separator = re.search(r"\r?\n\r?\n", text)
+    head = re.split(r"\r?\n", text[: separator.start()] if separator else text)
     head = [line for line in head if line]
-    body = "" if separator == -1 else normalized[separator + 2 :]
+    body = text[separator.end() :] if separator else ""
     if not head:
         raise FuzzerError("empty request")
 

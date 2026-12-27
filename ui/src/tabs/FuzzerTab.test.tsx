@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FuzzerTab } from './FuzzerTab';
-import { getFuzzerWorkspace, newFuzzerDraft, resetTarget, sendToFuzzer, setFuzzerWorkspace } from './fuzzerStore';
+import { getFuzzerWorkspace, newFuzzerDraft, resetTarget, sendTextToFuzzer, sendToFuzzer, setFuzzerWorkspace } from './fuzzerStore';
 import type { RunResult, FlowSummary } from '../api/types';
 import { getTabs, resetTabs } from './replayStore';
 
@@ -475,6 +475,19 @@ describe('FuzzerTab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'switch tab' }));
     await userEvent.click(screen.getByRole('button', { name: 'switch tab' }));
     expect(templateBox().value).toContain('/edited');
+  });
+
+  it('marks the selected text of a request with CRLF line endings', async () => {
+    const template = 'POST /up HTTP/1.1\r\nHost: app.test\r\nX: 1\r\n\r\nuser=admin&pw=x\r\nend';
+    sendTextToFuzzer('http://app.test', template);
+    render(<FuzzerTab />);
+    await waitFor(() => expect(templateBox().value).toContain('/up'));
+    const start = templateBox().value.indexOf('admin');
+    templateBox().setSelectionRange(start, start + 5);
+    await userEvent.click(screen.getByRole('button', { name: t('fuzzer.addMarker') }));
+    fireEvent.change(templateBox(), { target: { value: templateBox().value.replace('X: 1', 'X: 2') } });
+    expect(getFuzzerWorkspace().tabs.find((draft) => draft.id === getFuzzerWorkspace().activeId)?.template)
+      .toBe(template.replace('admin', '{{admin}}').replace('X: 1', 'X: 2'));
   });
 
   it('updates the estimate when payloads change', async () => {
