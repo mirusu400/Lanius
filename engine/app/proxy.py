@@ -1521,7 +1521,7 @@ class ProxyEngine:
     async def restart_for_scope_egress(self) -> None:
         """Close all user egress and rebuild mitmproxy with current policy."""
         await self.fuzzer.stop_all()
-        await self.replay.cancel_active()
+        await self.replay.cancel_active("the Lockdown scope guard")
         if not self.running:
             return
         await self.stop()

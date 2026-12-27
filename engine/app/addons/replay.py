@@ -229,25 +229,33 @@ class ReplayAddon:
         started = time.time()
         token = REPLAY_MODE.set(mode)
         self.handlers[handler.client.id] = handler
+        # Why the replay ended early, if it did. mitmproxy records the cancel
+        # message of a pending server connection as the flow's error, and
+        # History shows that text, so it has to name the real cause.
+        ended_by: str | None = None
         try:
             await asyncio.wait_for(handler.replay(), timeout=timeout)
         except TimeoutError as exc:
-            raise ReplayError(f"request timed out after {timeout}s") from exc
+            ended_by = f"request timed out after {timeout}s"
+            raise ReplayError(ended_by) from exc
         except asyncio.CancelledError:
             if task is not None and task in self._policy_cancelled:
-                raise ReplayError(f"request cancelled by {self._policy_cancelled[task]}") from None
+                ended_by = f"request cancelled by {self._policy_cancelled[task]}"
+                raise ReplayError(ended_by) from None
+            ended_by = "request cancelled by the client"
             raise
         finally:
             # ReplayHandler normally closes these after response/error. A
-            # policy transition can cancel replay earlier, so clean up here as
-            # well to ensure no standalone upstream connection survives.
+            # timeout, a client disconnect or a policy transition ends the
+            # replay earlier, so clean up here as well to ensure no standalone
+            # upstream connection survives.
             handlers = [
                 item.handler
                 for item in handler.transports.values()
                 if item.handler is not None and not item.handler.done()
             ]
             for active in handlers:
-                active.cancel("Lockdown scope guard changed")
+                active.cancel(ended_by or "replay ended")
             if handlers:
                 await asyncio.gather(*handlers, return_exceptions=True)
             self.handlers.pop(handler.client.id, None)
@@ -260,8 +268,11 @@ class ReplayAddon:
         await asyncio.to_thread(self.store.upsert, record)
         return record
 
-    async def cancel_active(self, reason: str = "the Lockdown scope guard") -> None:
-        """Cancel standalone Replay/Fuzzer connections during policy changes."""
+    async def cancel_active(self, reason: str) -> None:
+        """Cancel standalone Replay/Fuzzer connections during policy changes.
+
+        ``reason`` is shown to the user as the cause of the failed request.
+        """
         current = asyncio.current_task()
         tasks = [task for task in self._active if task is not current and not task.done()]
         self._policy_cancelled.update({task: reason for task in tasks})

@@ -1098,7 +1098,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         was_scope_egress = lockdown.scope_egress_effective
         was_running = engine.running
         await engine.fuzzer.stop_all()
-        await engine.replay.cancel_active()
+        await engine.replay.cancel_active("a project import")
         await egress_ip.stop()
         await engine.stop()
         warnings = []
@@ -1170,7 +1170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     restored = await import_sqlite(prepared, preserve_settings=local_settings)
                     return {**restored, "source": "lanius", "match_replace": 0, "listeners": 0, "skipped": 0}
         await engine.fuzzer.stop_all()
-        await engine.replay.cancel_active()
+        await engine.replay.cancel_active("a project import")
         await egress_ip.stop()
         await engine.stop()
         imported = False

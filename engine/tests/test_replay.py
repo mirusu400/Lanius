@@ -298,3 +298,41 @@ def test_replay_rejects_invalid_hex_body(client, echo_server, hex_body: str) -> 
         json={"url": f"{echo_server}/binary", "method": "POST", "body_hex": hex_body},
     )
     assert response.status_code == 400
+
+
+def test_timeout_names_the_timeout_in_history(client, monkeypatch) -> None:
+    # A connect that never completes is what a timeout looks like on a dead
+    # route. mitmproxy stores the cancel message as the flow's error, and that
+    # used to read "Lockdown scope guard changed" without Lockdown in play.
+    import asyncio
+
+    real_open_connection = asyncio.open_connection
+    stuck = free_port()
+
+    async def open_connection(host=None, port=None, *args, **kwargs):
+        if port == stuck:
+            await asyncio.Event().wait()
+        return await real_open_connection(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "open_connection", open_connection)
+    response = client.post(
+        "/api/replay/send", json={"url": f"http://127.0.0.1:{stuck}/", "timeout": 0.3},
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "request timed out after 0.3s"
+
+    store = client.app.state.store
+    deadline = time.time() + 5
+    saved = None
+    # The request is persisted first; the error arrives once the pending
+    # connection has been cancelled.
+    while time.time() < deadline:
+        ids = store.list_ids(limit=1)
+        saved = store.get(ids[0]) if ids else None
+        if saved is not None and saved.error:
+            break
+        time.sleep(0.05)
+    assert saved is not None and saved.error
+    assert saved.source == "replay"
+    assert "Lockdown" not in saved.error
+    assert "timed out after 0.3s" in saved.error
