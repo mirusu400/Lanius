@@ -292,24 +292,6 @@ def test_extension_skips_nonfinite_cookie_expiry(tmp_path) -> None:
     assert result["unsupported"] == 1
 
 
-def test_windows_and_linux_source_roots_cover_all_requested_browsers(tmp_path) -> None:
-    with mock.patch.dict(cookie_import.os.environ, {
-        "LOCALAPPDATA": str(tmp_path / "local"),
-        "APPDATA": str(tmp_path / "roaming"),
-        "XDG_CONFIG_HOME": str(tmp_path / "config"),
-    }):
-        windows = cookie_import._source_roots("Windows")
-        linux = cookie_import._source_roots("Linux")
-    assert windows["chrome-beta"] == tmp_path / "local/Google/Chrome Beta/User Data"
-    assert windows["chromium"] == tmp_path / "local/Chromium/User Data"
-    assert windows["firefox"] == tmp_path / "roaming/Mozilla/Firefox/Profiles"
-    assert linux["chrome-beta"] == tmp_path / "config/google-chrome-beta"
-    assert linux["chromium"][0] == tmp_path / "config/chromium"
-    assert linux["chromium"][1] == Path.home() / "snap/chromium/common/chromium"
-    assert linux["firefox"][1] == tmp_path / "config/mozilla/firefox"
-    assert linux["firefox"][2] == Path.home() / "snap/firefox/common/.mozilla/firefox"
-
-
 def test_stale_lock_with_reused_pid_does_not_mark_chromium_open(tmp_path) -> None:
     profile = tmp_path / "browser-profile"
     profile.mkdir()

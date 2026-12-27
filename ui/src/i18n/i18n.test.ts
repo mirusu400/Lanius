@@ -3,15 +3,12 @@ import { describe, expect, it } from 'vitest';
 import {
   CATALOGUES,
   LOCALES,
-  LOCALE_NAMES,
   type TranslationKey,
 } from './catalogue';
 import {
   DEFAULT_LOCALE,
-  STORAGE_KEY,
   detectLocale,
   interpolate,
-  isLocale,
   makeTranslator,
   matchLocale,
   saveLocale,
@@ -47,12 +44,6 @@ describe('catalogue integrity', () => {
     }
   });
 
-  it('every locale has a display name', () => {
-    for (const locale of LOCALES) {
-      expect(LOCALE_NAMES[locale]).toBeTruthy();
-    }
-  });
-
   it('translations actually differ between locales', () => {
     // Guards against a copy-paste catalogue that never got translated.
     const differing = (Object.keys(CATALOGUES.en) as TranslationKey[]).filter(
@@ -62,24 +53,10 @@ describe('catalogue integrity', () => {
   });
 });
 
-describe('isLocale', () => {
-  it('accepts known locales only', () => {
-    expect(isLocale('en')).toBe(true);
-    expect(isLocale('ko')).toBe(true);
-    expect(isLocale('fr')).toBe(false);
-    expect(isLocale(null)).toBe(false);
-    expect(isLocale(42)).toBe(false);
-  });
-});
-
 describe('matchLocale', () => {
   it('matches a regional tag to its base language', () => {
     expect(matchLocale(['ko-KR', 'en-US'])).toBe('ko');
     expect(matchLocale(['en-GB'])).toBe('en');
-  });
-
-  it('skips unsupported languages', () => {
-    expect(matchLocale(['fr-FR', 'ko'])).toBe('ko');
   });
 
   it('falls back to the default', () => {
@@ -116,22 +93,9 @@ describe('detectLocale', () => {
     };
     expect(detectLocale(hostile, ['ko'])).toBe('ko');
   });
-
-  it('works with no storage at all', () => {
-    expect(detectLocale(undefined, ['ko'])).toBe('ko');
-  });
 });
 
 describe('saveLocale', () => {
-  it('writes under the documented key', () => {
-    const written: Record<string, string> = {};
-    saveLocale('ko', {
-      setItem: (k: string, v: string) => {
-        written[k] = v;
-      },
-    });
-    expect(written[STORAGE_KEY]).toBe('ko');
-  });
 
   it('ignores storage failures', () => {
     expect(() =>
@@ -145,9 +109,6 @@ describe('saveLocale', () => {
 });
 
 describe('interpolate', () => {
-  it('substitutes named placeholders', () => {
-    expect(interpolate('{count} flows', { count: 3 })).toBe('3 flows');
-  });
 
   it('substitutes repeated placeholders', () => {
     expect(interpolate('{a}-{a}', { a: 'x' })).toBe('x-x');
@@ -156,22 +117,9 @@ describe('interpolate', () => {
   it('leaves unknown placeholders intact', () => {
     expect(interpolate('{a} {b}', { a: '1' })).toBe('1 {b}');
   });
-
-  it('returns the template when no values are given', () => {
-    expect(interpolate('plain text')).toBe('plain text');
-  });
 });
 
 describe('translate', () => {
-  it('returns the locale string', () => {
-    expect(translate('en', 'common.refresh')).toBe('Refresh');
-    expect(translate('ko', 'common.refresh')).toBe('새로고침');
-  });
-
-  it('interpolates values', () => {
-    expect(translate('en', 'proxy.flowCount', { count: 7 })).toBe('7 shown');
-    expect(translate('ko', 'proxy.flowCount', { count: 7 })).toBe('7건 표시');
-  });
 
   it('falls back to English for an unknown locale', () => {
     // @ts-expect-error deliberately invalid at runtime

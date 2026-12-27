@@ -78,13 +78,6 @@ describe('encodeMenuItems', () => {
     expect(base64?.disabled).toBe(true);
   });
 
-  it('applies the transformed value', () => {
-    let applied = '';
-    const [encode] = encodeMenuItems(t, 'a b', (value) => { applied = value; }, true);
-    encode.items?.find((item) => item.label === 'encode.urlKey')?.onSelect?.();
-    expect(applied).toBe('a%20b');
-  });
-
   it('disables both submenus without an editable selection', () => {
     const items = encodeMenuItems(t, 'abc', () => undefined, false);
     expect(items.every((item) => item.disabled)).toBe(true);

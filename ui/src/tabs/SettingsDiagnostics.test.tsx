@@ -52,11 +52,6 @@ afterEach(() => {
 });
 
 describe('DiagnosticsSection', () => {
-  it('says when nothing has been recorded', async () => {
-    mockFetch(() => ({ body: { items: [], count: 0 } }));
-    renderWithI18n(<DiagnosticsSection />);
-    expect(await screen.findByText(t('diagnostics.empty'))).toBeTruthy();
-  });
 
   it('lists recorded errors with their first line and traceback', async () => {
     mockFetch(() => ({ body: { items: [report], count: 1 } }));

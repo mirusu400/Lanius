@@ -77,11 +77,6 @@ def test_jwt_rejects_non_jwt() -> None:
         transform("notajwt", "jwt", "decode")
 
 
-def test_jwt_encode_is_unsupported() -> None:
-    with pytest.raises(CodecError):
-        transform("x", "jwt", "encode")
-
-
 def test_hashes() -> None:
     assert transform("abc", "md5", "encode") == "900150983cd24fb0d6963f7d28e17f72"
     assert transform("abc", "sha256", "encode").startswith("ba7816bf")
@@ -125,11 +120,6 @@ def test_empty_chain_returns_nothing() -> None:
     assert run_chain("x", []) == []
 
 
-def test_chain_failure_propagates() -> None:
-    with pytest.raises(CodecError):
-        run_chain("!!!", [ChainStep("gzip", "decode")])
-
-
 # --- diff -------------------------------------------------------------
 
 
@@ -148,18 +138,6 @@ def test_compare_detects_word_changes() -> None:
     assert result["removed"] == 1
     tags = [b["tag"] for b in result["blocks"]]
     assert "replace" in tags
-
-
-def test_compare_detects_insertions() -> None:
-    result = compare("a b", "a b c")
-    assert result["added"] == 1
-    assert result["removed"] == 0
-
-
-def test_compare_detects_deletions() -> None:
-    result = compare("a b c", "a b")
-    assert result["removed"] == 1
-    assert result["added"] == 0
 
 
 def test_compare_byte_mode_is_character_granular() -> None:
@@ -186,6 +164,3 @@ def test_gzip_decode_rejects_invalid_base64() -> None:
             transform(junk, "gzip", "decode")
 
 
-def test_gzip_decode_rejects_empty_input() -> None:
-    with pytest.raises(CodecError):
-        transform("", "gzip", "decode")

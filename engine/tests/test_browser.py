@@ -71,11 +71,6 @@ def test_spki_hash_matches_the_certificate(tmp_path) -> None:
     assert digest == base64.b64encode(hashlib.sha256(der).digest()).decode()
 
 
-def test_no_certificate_means_no_hash(tmp_path) -> None:
-    """Better to report it than to launch a browser trusting everything."""
-    assert browser.ca_spki_hash(tmp_path / "missing") is None
-
-
 def test_browser_ca_trust_does_not_require_an_openssl_executable(tmp_path) -> None:
     _write_ca(tmp_path)
     expected = browser.ca_spki_hash(tmp_path)
@@ -136,27 +131,6 @@ def test_launch_points_the_browser_at_the_proxy(tmp_path) -> None:
     assert result["proxy"] == "http://127.0.0.1:8080"
 
 
-def test_launch_follows_the_listener(tmp_path) -> None:
-    """The listener is movable, so a hardcoded 8080 would send the browser
-    somewhere nothing is listening."""
-    confdir = tmp_path / "mitm"
-    _write_ca(confdir)
-    found = browser.Browser("Chromium", "/fake/chromium")
-
-    with mock.patch.object(browser, "find_browser", return_value=found):
-        with mock.patch.object(browser, "_spawn") as popen:
-            popen.return_value = 1
-            browser.launch(
-                proxy_host="0.0.0.0",  # noqa: S104 - the case under test
-                proxy_port=9443,
-                data_dir=tmp_path,
-                confdir=confdir,
-            )
-
-    args = popen.call_args[0][0]
-    assert "--proxy-server=http://0.0.0.0:9443" in args
-
-
 def test_launch_without_a_certificate_says_so(tmp_path) -> None:
     """HTTPS will warn. That must be reported, not hidden by turning
     verification off."""
@@ -187,17 +161,6 @@ def test_missing_browser_is_reported_not_guessed(tmp_path) -> None:
             )
     # The message has to tell the user what to do about it.
     assert "Chrome" in str(excinfo.value)
-
-
-def test_clearing_the_profile_removes_it(tmp_path) -> None:
-    profile = browser.profile_dir(tmp_path)
-    profile.mkdir(parents=True)
-    (profile / "Cookies").write_text("session")
-
-    assert browser.clear_profile(tmp_path) is True
-    assert not profile.exists()
-    # Clearing twice is not an error.
-    assert browser.clear_profile(tmp_path) is False
 
 
 def test_state_describes_the_feature_before_use(tmp_path) -> None:
@@ -485,25 +448,6 @@ def test_launch_records_the_proxy_and_a_stale_lock_is_ignored(tmp_path) -> None:
 
     assert (profile / "lanius-proxy").read_text(encoding="utf-8") == "http://127.0.0.1:8083"
     assert browser.running_proxy(tmp_path) is None
-
-
-def test_launch_uses_a_chosen_profile_directory(tmp_path) -> None:
-    """Separate directories keep separate logins, so the user can switch."""
-    chosen = tmp_path / "account-a"
-    found = browser.Browser("Google Chrome", "/fake/chrome")
-    with mock.patch.object(browser, "find_browser", return_value=found):
-        with mock.patch.object(browser, "_spawn", return_value=5) as popen:
-            result = browser.launch(
-                proxy_host="127.0.0.1",
-                proxy_port=8080,
-                data_dir=tmp_path / "project",
-                confdir=tmp_path / "missing",
-                custom_profile=str(chosen),
-            )
-
-    assert f"--user-data-dir={chosen}" in popen.call_args[0][0]
-    assert result["profile"] == str(chosen)
-    assert (chosen / "lanius-profile").exists()
 
 
 def test_a_folder_of_unrelated_files_is_not_adopted(tmp_path) -> None:

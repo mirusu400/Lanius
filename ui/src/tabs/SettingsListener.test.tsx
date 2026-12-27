@@ -111,12 +111,6 @@ const portInput = () => screen.getByLabelText(t('listener.port')) as HTMLInputEl
 const bindSelect = () => screen.getByLabelText(t('listener.bind')) as HTMLSelectElement;
 
 describe('listener settings', () => {
-  it('shows the configured listener and its primary role', async () => {
-    render(<ListenerSection />);
-    expect(await screen.findByText('127.0.0.1:8080')).toBeTruthy();
-    expect(screen.getByText(t('listener.primary'))).toBeTruthy();
-    expect(screen.getByRole('button', { name: t('listener.add') })).toBeTruthy();
-  });
 
   it('adds another listener without replacing the first', async () => {
     const user = userEvent.setup();

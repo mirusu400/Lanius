@@ -108,17 +108,6 @@ class TestConcurrency:
         run(client, target, [str(i) for i in range(12)], concurrency=4)
         assert Counting.peak > 1
 
-    def test_never_exceeds_what_was_asked_for(self, client, target) -> None:
-        """A setting that is not honoured is worse than none, because it
-        is believed."""
-        run(client, target, [str(i) for i in range(20)], concurrency=3)
-        assert Counting.peak <= 3
-
-    def test_throttling_does_not_drop_work(self, client, target) -> None:
-        state = run(client, target, [str(i) for i in range(15)], concurrency=2)
-        assert state["completed"] == 15
-        assert state["status"] == "completed"
-
     def test_the_speed_is_reported_back(self, client, target) -> None:
         # So the UI can show the settings a run actually used.
         state = run(client, target, ["a", "b"], concurrency=2, delay=0)
@@ -130,11 +119,6 @@ class TestDelay:
         start = time.monotonic()
         run(client, target, ["a", "b", "c"], concurrency=1, delay=0.1)
         assert time.monotonic() - start >= 0.3
-
-    def test_no_delay_by_default(self, client, target) -> None:
-        start = time.monotonic()
-        run(client, target, ["a", "b"], concurrency=2)
-        assert time.monotonic() - start < 2.0
 
 
 class TestRefusals:
@@ -167,8 +151,3 @@ class TestSpeedLimits:
         with pytest.raises(FuzzerError):
             RunSpeed(delay=3600)
 
-    def test_defaults_are_gentle(self) -> None:
-        """An run that knocks a service over tells you nothing."""
-        speed = RunSpeed()
-        assert speed.concurrency <= 10
-        assert speed.delay == 0

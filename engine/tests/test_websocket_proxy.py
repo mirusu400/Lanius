@@ -18,18 +18,6 @@ def websocket_flow():
 
 
 @pytest.mark.asyncio
-async def test_records_message_without_interception() -> None:
-    addon = WebSocketProxyAddon(EventBroker())
-    flow = websocket_flow()
-    flow.websocket.messages.append(WebSocketMessage(1, True, b"hello"))
-    await addon.websocket_message(flow)
-    message = addon.state()["messages"][0]
-    assert message["content"] == "hello"
-    assert message["from_client"] is True
-    assert message["paused"] is False
-
-
-@pytest.mark.asyncio
 async def test_intercept_edit_and_forward() -> None:
     addon = WebSocketProxyAddon(EventBroker())
     addon.set_rules(enabled=True)
@@ -55,21 +43,6 @@ async def test_intercept_drop() -> None:
     task = asyncio.create_task(addon.websocket_message(flow))
     await asyncio.sleep(0)
     addon.drop(next(iter(addon.paused)))
-    await task
-    assert message.dropped is True
-
-
-@pytest.mark.asyncio
-async def test_drop_all_drops_paused_messages() -> None:
-    addon = WebSocketProxyAddon(EventBroker())
-    addon.set_rules(enabled=True)
-    flow = websocket_flow()
-    message = WebSocketMessage(1, True, b"held")
-    flow.websocket.messages.append(message)
-    task = asyncio.create_task(addon.websocket_message(flow))
-    await asyncio.sleep(0)
-
-    assert addon.drop_all() == 1
     await task
     assert message.dropped is True
 

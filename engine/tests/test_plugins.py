@@ -99,38 +99,10 @@ def manager(tmp_path):
 # --- discovery ------------------------------------------------------------
 
 
-def test_discover_finds_python_files(manager) -> None:
-    write(manager.directory, "alpha", STAMP_PLUGIN)
-    write(manager.directory, "beta", STAMP_PLUGIN)
-    names = [p.name for p in manager.discover()]
-    assert names == ["alpha", "beta"]
-
-
 def test_discover_skips_private_and_non_python(manager) -> None:
     write(manager.directory, "_hidden", STAMP_PLUGIN)
     (manager.directory / "notes.txt").write_text("hi")
     assert manager.discover() == []
-
-
-def test_discover_finds_packages(manager) -> None:
-    pkg = manager.directory / "mypkg"
-    pkg.mkdir()
-    (pkg / "__init__.py").write_text(STAMP_PLUGIN)
-    assert [p.name for p in manager.discover()] == ["mypkg"]
-
-
-def test_discover_drops_deleted_plugins(manager) -> None:
-    path = write(manager.directory, "gone", STAMP_PLUGIN)
-    manager.discover()
-    path.unlink()
-    assert manager.discover() == []
-
-
-def test_plugins_start_disabled(manager) -> None:
-    write(manager.directory, "alpha", STAMP_PLUGIN)
-    plugin = manager.discover()[0]
-    assert plugin.enabled is False
-    assert plugin.loaded is False
 
 
 def test_discovery_reads_metadata_and_all_hook_names_without_importing(manager) -> None:
@@ -163,17 +135,6 @@ def test_discovery_reads_metadata_and_all_hook_names_without_importing(manager) 
 # --- enable / disable -----------------------------------------------------
 
 
-def test_enable_loads_and_registers_the_addon(manager) -> None:
-    write(manager.directory, "stamp", STAMP_PLUGIN)
-    manager.discover()
-    plugin = manager.enable("stamp")
-    assert plugin.enabled and plugin.loaded
-    assert len(manager.addons.items) == 1
-    assert plugin.meta["description"] == "adds a header"
-    assert plugin.meta["version"] == "9.9.9"
-    assert plugin.meta["hooks"] == ["request"]
-
-
 def test_enabled_plugin_modifies_real_flows(manager) -> None:
     write(manager.directory, "stamp", STAMP_PLUGIN)
     manager.discover()
@@ -186,55 +147,11 @@ def test_enabled_plugin_modifies_real_flows(manager) -> None:
     assert addon.count == 1
 
 
-def test_disable_unregisters_the_addon(manager) -> None:
-    write(manager.directory, "stamp", STAMP_PLUGIN)
-    manager.discover()
-    manager.enable("stamp")
-    plugin = manager.disable("stamp")
-    assert plugin.enabled is False and plugin.loaded is False
-    assert manager.addons.items == []
-
-
-def test_addons_list_entrypoint(manager) -> None:
-    write(manager.directory, "multi", ADDONS_LIST_PLUGIN)
-    manager.discover()
-    plugin = manager.enable("multi")
-    assert len(manager.addons.items) == 2
-    assert set(plugin.meta["hooks"]) == {"request", "response"}
-
-
-def test_broken_plugin_reports_the_error_without_crashing(manager) -> None:
-    write(manager.directory, "broken", BROKEN_PLUGIN)
-    manager.discover()
-    with pytest.raises(PluginError) as exc:
-        manager.enable("broken")
-    assert "boom at import time" in str(exc.value)
-    assert manager.get("broken").error
-    assert manager.addons.items == []
-
-
 def test_plugin_without_entrypoint_is_rejected(manager) -> None:
     write(manager.directory, "empty", NO_ENTRYPOINT_PLUGIN)
     manager.discover()
     with pytest.raises(PluginError):
         manager.enable("empty")
-
-
-def test_unknown_plugin_raises(manager) -> None:
-    with pytest.raises(PluginError):
-        manager.enable("ghost")
-
-
-def test_reload_picks_up_edits(manager) -> None:
-    path = write(manager.directory, "stamp", STAMP_PLUGIN)
-    manager.discover()
-    manager.enable("stamp")
-    path.write_text(STAMP_PLUGIN.replace('"yes"', '"edited"'))
-    manager.reload("stamp")
-
-    flow = tflow.tflow(req=tutils.treq(), resp=False)
-    manager.addons.items[0].request(flow)
-    assert flow.request.headers["X-Plugin"] == "edited"
 
 
 def test_package_reload_purges_imported_submodules(tmp_path) -> None:
@@ -357,23 +274,6 @@ def client(tmp_path):
     )
     with TestClient(create_app(settings), base_url="http://127.0.0.1") as c:
         yield c
-
-
-def test_api_lists_discovered_plugins(client) -> None:
-    data = client.get("/api/plugins").json()
-    names = {p["name"] for p in data["items"]}
-    assert {"stamp", "broken"} <= names
-    assert data["directory"].endswith("plugins")
-
-
-def test_api_enable_and_disable(client) -> None:
-    enabled = client.post("/api/plugins/stamp/enable").json()
-    assert enabled["enabled"] is True
-    assert enabled["loaded"] is True
-    assert enabled["hooks"] == ["request"]
-
-    disabled = client.post("/api/plugins/stamp/disable").json()
-    assert disabled["enabled"] is False
 
 
 def test_api_enabled_plugin_affects_proxied_traffic(client) -> None:

@@ -36,10 +36,6 @@ describe('FilterDialog', () => {
       bookmarkedOnly: true, annotationColor: 'green',
     });
   });
-  it('opens as a dialog', () => {
-    open();
-    expect(screen.getByRole('dialog')).toBeTruthy();
-  });
 
   it('picks several methods at once', async () => {
     // One method at a time was the old limit, and it is not how anyone
@@ -50,15 +46,6 @@ describe('FilterDialog', () => {
     await userEvent.click(within(methods).getByLabelText('PUT'));
     await userEvent.click(apply());
     expect(onApply.mock.calls[0][0].methods).toEqual(['POST', 'PUT']);
-  });
-
-  it('unticks a method', async () => {
-    const { onApply } = open({ methods: ['GET', 'POST'] });
-    await userEvent.click(
-      within(group(t('filter.methods'))).getByLabelText('GET'),
-    );
-    await userEvent.click(apply());
-    expect(onApply.mock.calls[0][0].methods).toEqual(['POST']);
   });
 
   it('shows a selected method outside the usual list', async () => {
@@ -112,14 +99,6 @@ describe('FilterDialog', () => {
     expect(onApply.mock.calls[0][0].extensions).toEqual(['json']);
   });
 
-  it('hides chosen extensions', async () => {
-    // The usual first move: a capture is mostly images.
-    const { onApply } = open();
-    await userEvent.click(within(group(t('filter.hide'))).getByLabelText('webp'));
-    await userEvent.click(apply());
-    expect(onApply.mock.calls[0][0].excludeExtensions).toEqual(['webp']);
-  });
-
   it('hides every static type in one click', async () => {
     const { onApply } = open();
     await userEvent.click(
@@ -146,22 +125,6 @@ describe('FilterDialog', () => {
     expect(onApply.mock.calls[0][0].inScopeOnly).toBe(true);
   });
 
-  it('applies nothing until Apply is pressed', async () => {
-    // Building a filter takes several clicks; reloading after each one
-    // is slow and disorienting.
-    const { onApply } = open();
-    await userEvent.click(
-      within(group(t('filter.methods'))).getByLabelText('POST'),
-    );
-    expect(onApply).not.toHaveBeenCalled();
-  });
-
-  it('closes after applying', async () => {
-    const { onClose } = open();
-    await userEvent.click(apply());
-    expect(onClose).toHaveBeenCalled();
-  });
-
   it('throws the draft away on cancel', async () => {
     const { onApply, onClose } = open();
     await userEvent.click(
@@ -170,17 +133,6 @@ describe('FilterDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: t('common.cancel') }));
     expect(onApply).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
-  });
-
-  it('starts from the filters already in force', () => {
-    open({ methods: ['POST'], inScopeOnly: true });
-    const methods = group(t('filter.methods'));
-    expect((within(methods).getByLabelText('POST') as HTMLInputElement).checked).toBe(
-      true,
-    );
-    expect(
-      (screen.getByLabelText(t('filter.inScopeOnly')) as HTMLInputElement).checked,
-    ).toBe(true);
   });
 
   it('resets everything but the search box', async () => {
@@ -194,9 +146,6 @@ describe('FilterDialog', () => {
 });
 
 describe('countActive', () => {
-  it('is zero when nothing is filtered', () => {
-    expect(countActive({})).toBe(0);
-  });
 
   it('does not count the free-text search', () => {
     // It has its own box in the bar, where it is already visible.

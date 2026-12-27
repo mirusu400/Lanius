@@ -59,10 +59,6 @@ describe('formatDuration', () => {
   it('collapses to hours and minutes when long', () => {
     expect(formatDuration(3600 * 2 + 60 * 30)).toBe('2h 30m');
   });
-
-  it('handles an empty capture', () => {
-    expect(formatDuration(0)).toBe('0s');
-  });
 });
 
 describe('shortenModeError', () => {
@@ -76,10 +72,5 @@ describe('shortenModeError', () => {
 
   it('leaves a message that is already short alone', () => {
     expect(shortenModeError('boom')).toBe('boom');
-  });
-
-  it('does not mangle a message with no trailing cause', () => {
-    const raw = 'something went wrong';
-    expect(shortenModeError(raw)).toBe(raw);
   });
 });

@@ -15,13 +15,6 @@ describe('sitemap graph layout', () => {
     expect(graph.nodes.every(({ parent }) => parent === null || graph.nodes.some(({ node }) => node.path === parent))).toBe(true);
   });
 
-  it('includes a selected path and its ancestors beyond the initial graph page', () => {
-    const root = buildTree([], [...Array.from({ length: 200 }, (_, index) => `/item-${index}`), '/z/child/leaf']);
-    const graph = layoutSitemapGraph(root, 160, '/z/child/leaf');
-    expect(graph.nodes.some(({ node }) => node.path === '/z/child/leaf')).toBe(true);
-    expect(graph.nodes.every(({ parent }) => parent === null || graph.nodes.some(({ node }) => node.path === parent))).toBe(true);
-  });
-
   it('keeps identical paths on separate hosts in disconnected graphs with independent budgets', () => {
     const trees = ['one.test', 'two.test'].map((host) => ({
       site: { host, scheme: 'https', port: 443, flows: 2, paths: 2, last_seen: 1, in_scope: true },

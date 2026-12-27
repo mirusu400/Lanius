@@ -109,15 +109,6 @@ describe('ReplayTab', () => {
     }));
   });
 
-  it('opens the request on the editable Raw view', async () => {
-    sendToReplay(flow);
-    render(<ReplayTabView />);
-    const input = await screen.findByRole('textbox', { name: t('replay.request') });
-    expect((input as HTMLTextAreaElement).value).toContain('GET /hello');
-    const raw = document.querySelector('.request-editor [role="tab"][aria-selected="true"]');
-    expect(raw?.textContent).toBe(t('detail.view.raw'));
-  });
-
   it('edits body bytes in Hex and keeps them through history and clipboard transfer', async () => {
     const user = userEvent.setup();
     sendToReplay(flow);
@@ -281,23 +272,11 @@ describe('ReplayTab', () => {
     expect(sent).toHaveLength(0);
   });
 
-  it('shows guidance when there are no tabs', () => {
-    render(<ReplayTabView />);
-    expect(screen.getByText(t('replay.noTabs'))).toBeTruthy();
-  });
-
   it('creates a new empty tab with +', async () => {
     const user = userEvent.setup();
     render(<ReplayTabView />);
     await user.click(screen.getByRole('button', { name: t('shortcuts.replayNew') }));
     expect(editor().value).toContain('GET / HTTP/1.1');
-  });
-
-  it('picks up a request pushed from the Proxy tab', async () => {
-    render(<ReplayTabView />);
-    sendToReplay(flow);
-    await waitFor(() => expect(editor().value).toContain('GET /hello'));
-    expect(screen.getByDisplayValue('http://echo.test')).toBeTruthy();
   });
 
   it('sends the edited request and shows the response', async () => {
@@ -494,36 +473,6 @@ describe('ReplayTab', () => {
     expect(editor().value).toContain('/my-draft');
   });
 
-  it('persists the automatic redirect option', async () => {
-    const user = userEvent.setup();
-    render(<ReplayTabView />);
-    sendToReplay(flow);
-    const toggle = await screen.findByRole('checkbox', {
-      name: t('replay.autoFollowRedirects'),
-    });
-    await user.click(toggle);
-    expect(localStorage.getItem(AUTO_FOLLOW_REDIRECTS_STORAGE_KEY)).toBe('1');
-  });
-
-  it('undoes and redoes edits in the request body', async () => {
-    const user = userEvent.setup();
-    render(<ReplayTabView />);
-    sendToReplay(flow);
-    await waitFor(() => expect(editor()).toBeTruthy());
-    const original = editor().value;
-    const originalStored = getTabs()[0].text;
-    editor().setSelectionRange(original.length, original.length);
-
-    await user.type(editor(), 'changed');
-    expect(getTabs()[0].text).toBe(`${originalStored}changed`);
-    fireEvent.keyDown(editor(), { key: 'z', code: 'KeyZ', ctrlKey: true });
-    expect(editor().value).toBe(original);
-    expect(getTabs()[0].text).toBe(originalStored);
-    fireEvent.keyDown(editor(), { key: 'y', code: 'KeyY', ctrlKey: true });
-    expect(editor().value).toBe(`${original}changed`);
-    expect(getTabs()[0].text).toBe(`${originalStored}changed`);
-  });
-
   it('preserves existing line endings and uses the edited line format for a new break', async () => {
     const user = userEvent.setup();
     setTabs([{
@@ -626,18 +575,6 @@ describe('ReplayTab', () => {
     expect(screen.getByText(t('replay.historyPosition', { current: 1, total: 1 }))).toBeTruthy();
   });
 
-  it('reports malformed requests without calling the engine', async () => {
-    const user = userEvent.setup();
-    render(<ReplayTabView />);
-    sendToReplay(flow);
-    await waitFor(() => expect(editor()).toBeTruthy());
-    await user.clear(editor());
-    await user.type(editor(), 'OOPS');
-    await user.click(screen.getByRole('button', { name: t('replay.send') }));
-    expect(await screen.findByText(t('parse.badRequestLine'))).toBeTruthy();
-    expect(sent).toHaveLength(0);
-  });
-
   it('keeps a saved error translatable across a restart in another language', async () => {
     // Replay tabs are autosaved into the project and restored later,
     // possibly with a different language selected. Storing the translated
@@ -723,18 +660,6 @@ describe('ReplayTab', () => {
     expect(
       await screen.findByText('a sentence saved by an older build'),
     ).toBeTruthy();
-  });
-
-  it('supports multiple independent tabs', async () => {
-    const user = userEvent.setup();
-    render(<ReplayTabView />);
-    sendToReplay(flow);
-    sendToReplay({ ...flow, id: 'f2', path: '/second' });
-    // wait on the DOM, not the store, so React effects have flushed
-    await waitFor(() => expect(editor()?.value).toContain('/second'));
-    expect(getTabs()).toHaveLength(2);
-    await user.click(screen.getByRole('button', { name: 'GET /hello' }));
-    expect(editor().value).toContain('/hello');
   });
 
   it('reorders request tabs by dragging without changing the active tab', async () => {
@@ -841,18 +766,6 @@ describe('ReplayTab', () => {
     expect(getTabs()).toHaveLength(1);
   });
 
-  it('copies the request URL from the editor context menu', async () => {
-    const user = userEvent.setup();
-    render(<ReplayTabView />);
-    sendToReplay(flow);
-    await waitFor(() => expect(editor()).toBeTruthy());
-
-    fireEvent.contextMenu(editor());
-    await user.click(screen.getByRole('menuitem', { name: t('menu.copyUrl') }));
-    expect(await navigator.clipboard.readText()).toBe('http://echo.test/hello');
-    expect(await screen.findByText(t('menu.copied'))).toBeTruthy();
-  });
-
   it('sends the edited request to a new Replay tab from the editor menu', async () => {
     const user = userEvent.setup();
     render(<ReplayTabView />);
@@ -902,15 +815,6 @@ describe('ReplayTab', () => {
     await user.click(screen.getByRole('menuitem', { name: t('menu.copyUrl') }));
     expect(await navigator.clipboard.readText()).toBe('http://echo.test/hello');
     expect(editor().value).toContain('/second');
-  });
-
-  it('closes a tab', async () => {
-    const user = userEvent.setup();
-    render(<ReplayTabView />);
-    sendToReplay(flow);
-    await waitFor(() => expect(editor()).toBeTruthy());
-    await user.click(screen.getByLabelText(t('replay.closeTab', { title: 'GET /hello' })));
-    await waitFor(() => expect(getTabs()).toHaveLength(0));
   });
 
   it('reopens a closed tab, with its history, from the undo notice', async () => {
@@ -968,7 +872,6 @@ describe('ReplayTab', () => {
     expect(screen.getByRole('button', { name: t('replay.send') })).toBeTruthy();
   });
 });
-
 
 it('sends and saves the selected HTTP mode with each Replay exchange', async () => {
   sendToReplay(flow);

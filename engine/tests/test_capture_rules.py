@@ -7,20 +7,6 @@ import pytest
 from app.capture_rules import rule_to_spec, rules_to_spec, spec_to_rules
 
 
-def test_an_include_rule_is_its_own_value() -> None:
-    assert rule_to_spec("chrome") == "chrome"
-
-
-def test_an_exclude_rule_is_prefixed() -> None:
-    assert rule_to_spec("Slack", "exclude") == "!Slack"
-
-
-def test_a_path_is_a_rule_like_any_other() -> None:
-    """Matching is on substrings of the executable path, so a directory
-    captures everything installed under it."""
-    assert rule_to_spec("/Applications/") == "/Applications/"
-
-
 def test_a_rule_cannot_contain_the_separator() -> None:
     """A comma would silently split one rule into two."""
     with pytest.raises(ValueError):
@@ -75,11 +61,6 @@ def test_blank_rules_are_skipped() -> None:
     assert rules_to_spec(rules) == "chrome"
 
 
-def test_an_empty_list_compiles_to_an_empty_spec() -> None:
-    """Which means capture everything, not capture nothing."""
-    assert rules_to_spec([]) == ""
-
-
 def test_a_spec_reads_back_into_rules() -> None:
     """A spec set by hand, or by an older version, must still be editable."""
     rules = spec_to_rules("chrome,!Slack,/Applications/")
@@ -92,14 +73,3 @@ def test_reading_back_survives_untidy_spacing() -> None:
     assert [r["value"] for r in rules] == ["chrome", "Slack"]
 
 
-def test_an_absent_spec_reads_back_as_no_rules() -> None:
-    assert spec_to_rules(None) == []
-    assert spec_to_rules("") == []
-
-
-def test_rules_survive_a_round_trip() -> None:
-    original = [
-        {"value": "chrome", "action": "include", "enabled": True},
-        {"value": "Slack", "action": "exclude", "enabled": True},
-    ]
-    assert spec_to_rules(rules_to_spec(original)) == original

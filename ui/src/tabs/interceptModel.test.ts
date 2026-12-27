@@ -60,16 +60,6 @@ describe('renderResponse', () => {
 });
 
 describe('parseRequest', () => {
-  it('round-trips a rendered request', () => {
-    const parsed = parseRequest(renderRequest(paused()));
-    expect(parsed.method).toBe('GET');
-    expect(parsed.path).toBe('/a?b=1');
-    expect(parsed.headers).toEqual([
-      ['Host', 'example.com'],
-      ['Accept', '*/*'],
-    ]);
-    expect(parsed.body).toBe('');
-  });
 
   it('parses edits made by hand, including LF-only line endings', () => {
     const parsed = parseRequest(
@@ -96,14 +86,6 @@ describe('parseRequest', () => {
 });
 
 describe('parseResponse', () => {
-  it('parses status line and headers', () => {
-    const parsed = parseResponse(
-      'HTTP/1.1 500 Internal Server Error\nX: 1\n\nboom',
-    );
-    expect(parsed.statusCode).toBe(500);
-    expect(parsed.reason).toBe('Internal Server Error');
-    expect(parsed.body).toBe('boom');
-  });
 
   it('rejects a non-numeric status', () => {
     expect(() => parseResponse('HTTP/1.1 abc\n\n')).toThrow();

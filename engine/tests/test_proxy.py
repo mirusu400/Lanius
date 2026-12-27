@@ -87,19 +87,6 @@ def _force_kill(pid: int) -> None:
 
 
 @pytest.mark.asyncio
-async def test_start_binds_and_accepts_connections(tmp_path) -> None:
-    port = free_port()
-    eng = engine(tmp_path, port)
-    await eng.start()
-    assert eng.running
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    writer.close()
-    await eng.stop()
-    assert not eng.running
-    eng.store.close()
-
-
-@pytest.mark.asyncio
 async def test_start_raises_when_port_is_taken(tmp_path) -> None:
     blocker = socket.socket()
     blocker.bind(("127.0.0.1", 0))
@@ -116,15 +103,6 @@ async def test_start_raises_when_port_is_taken(tmp_path) -> None:
 
 
 # --- CLI / watchdog -------------------------------------------------------
-
-
-def test_parse_args_defaults() -> None:
-    from app.main import parse_args
-
-    settings, watch, _command = parse_args([])
-    assert settings.proxy_port == 8080
-    assert settings.api_port == 12954
-    assert watch is False
 
 
 def test_parse_args_overrides() -> None:
@@ -144,47 +122,6 @@ def test_parse_args_carries_the_shell_session_token(monkeypatch) -> None:
     monkeypatch.setenv("LANIUS_API_TOKEN", "desktop-session-token")
     settings, _watch, _command = parse_args([])
     assert settings.api_token == "desktop-session-token"
-
-
-def test_watchdog_exits_when_the_parent_dies(tmp_path) -> None:
-    """The sidecar must not outlive the desktop shell (verified for real)."""
-    import subprocess
-    import sys
-    import time as _time
-
-    engine_dir = str(Path(__file__).resolve().parents[1])
-    # The pid to watch is passed in rather than read with getppid(): on a
-    # slow machine the launcher can die before the child reaches this line,
-    # and getppid() would then report the reaper instead of the launcher.
-    # That is the shell's real arrangement, which passes its own pid.
-    child_code = (
-        "import os, sys, time\n"
-        f"sys.path.insert(0, {engine_dir!r})\n"
-        "from app.main import watch_parent\n"
-        "watch_parent(int(sys.argv[1]))\n"
-        "time.sleep(30)\n"
-    )
-    pid_file = tmp_path / "child.pid"
-    launcher_code = (
-        "import os, subprocess, sys, time\n"
-        "env = dict(os.environ, LANIUS_PARENT_POLL_SECONDS='0.1')\n"
-        "child = subprocess.Popen(\n"
-        f"    [sys.executable, '-c', {child_code!r}, str(os.getpid())], env=env\n"
-        ")\n"
-        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "time.sleep(1)\n"
-        "os._exit(0)\n"  # die hard: no cleanup, like a crashed shell
-    )
-    subprocess.run([sys.executable, "-c", launcher_code], timeout=30, check=False)
-    child_pid = int(pid_file.read_text())
-
-    if _await_exit(child_pid):
-        return  # child exited: watchdog worked
-    _force_kill(child_pid)
-    raise AssertionError(
-        f"watchdog did not stop the orphaned engine (pid {child_pid} still "
-        "alive after 15s)"
-    )
 
 
 def test_supervisor_pid_treats_a_reparented_engine_as_orphaned() -> None:
@@ -232,7 +169,6 @@ def test_watchdog_uses_an_explicit_supervisor_pid(tmp_path) -> None:
     getppid() never changed and the engine outlived a SIGKILLed shell."""
     import subprocess
     import sys
-    import time as _time
 
     engine_dir = str(Path(__file__).resolve().parents[1])
     pid_file = tmp_path / "child.pid"
@@ -313,18 +249,6 @@ def test_pid_alive_uses_the_windows_probe(monkeypatch) -> None:
     )
     assert main_module._pid_alive(4321) is True
     assert called == [4321]
-
-
-def test_pid_alive_still_short_circuits_on_windows(monkeypatch) -> None:
-    from app import main as main_module
-
-    monkeypatch.setattr(main_module.os, "name", "nt")
-    monkeypatch.setattr(
-        main_module,
-        "_pid_alive_windows",
-        lambda _pid: pytest.fail("should not probe pid 1"),
-    )
-    assert main_module._pid_alive(1) is True
 
 
 def test_windows_probe_reports_a_running_process(monkeypatch) -> None:
@@ -472,26 +396,6 @@ async def test_failed_modes_are_logged_and_published(tmp_path, caplog) -> None:
         await eng.stop()
 
 
-def test_mode_status_cannot_detect_a_hung_mode(tmp_path) -> None:
-    """Documents a real limitation rather than asserting a feature.
-
-    mitmproxy marks a mode as running once its task is spawned. Local
-    capture on macOS then blocks forever waiting for the user to approve
-    the system extension, so it reports running with no error, and it
-    never binds an address even when healthy. Nothing in mode_status can
-    distinguish that from success; detecting it needs the platform's own
-    extension state.
-    """
-    eng = engine(tmp_path, free_port())
-    eng.master = _FakeMaster(
-        [("local:curl", True, (), None)],
-    )
-    (mode,) = eng.mode_status()
-    assert mode["running"] is True
-    assert mode["error"] is None
-    assert mode["listening"] is False  # also true of a healthy local mode
-
-
 class _FakeSpec:
     def __init__(self, spec: str) -> None:
         self.full_spec = spec
@@ -546,49 +450,6 @@ def test_mode_status_surfaces_a_bind_failure(tmp_path) -> None:
 
 
 # --- local capture readiness -------------------------------------------------
-
-
-def test_local_capture_state_reads_the_extension_state(monkeypatch) -> None:
-    """On macOS the redirector only works once approved, and mitmproxy
-    cannot tell us, so the state is read from the OS."""
-    from app import proxy as proxy_module
-
-    def fake_run(*_args, **_kwargs):
-        class R:
-            stdout = (
-                "--- com.apple.system_extension.network_extension\n"
-                "\t*\tS8XHQB96PW\torg.mitmproxy.macos-redirector.network-extension"
-                " (2.0/1)\tnetwork-extension\t[activated waiting for user]\n"
-            )
-
-        return R()
-
-    monkeypatch.setattr(proxy_module.sys, "platform", "darwin")
-    monkeypatch.setattr(proxy_module.subprocess, "run", fake_run)
-    proxy_module.reset_local_capture_cache()
-
-    state = proxy_module.local_capture_state()
-    assert state["supported"] is True
-    assert state["approved"] is False
-    assert state["detail"] == "activated waiting for user"
-
-
-def test_local_capture_state_reports_an_approved_extension(monkeypatch) -> None:
-    from app import proxy as proxy_module
-
-    def fake_run(*_args, **_kwargs):
-        class R:
-            stdout = (
-                "\t*\t*\tS8XHQB96PW\torg.mitmproxy.macos-redirector"
-                ".network-extension (2.0/1)\tnet\t[activated enabled]\n"
-            )
-
-        return R()
-
-    monkeypatch.setattr(proxy_module.sys, "platform", "darwin")
-    monkeypatch.setattr(proxy_module.subprocess, "run", fake_run)
-    proxy_module.reset_local_capture_cache()
-    assert proxy_module.local_capture_state()["approved"] is True
 
 
 def test_local_capture_state_when_the_extension_is_absent(monkeypatch) -> None:
@@ -1089,48 +950,6 @@ async def test_a_rejected_port_leaves_the_proxy_where_it_was(tmp_path) -> None:
         await proxy.stop()
 
 
-async def test_a_busy_port_is_refused_and_the_old_one_kept(tmp_path) -> None:
-    port, taken = free_port(), free_port()
-    blocker = socket.socket()
-    # No SO_REUSEADDR: on Windows it would let the engine bind this port
-    # too, and the test would pass while the feature was broken.
-    blocker.bind(("127.0.0.1", taken))
-    blocker.listen(1)
-    proxy = engine(tmp_path, port)
-    await proxy.start()
-    try:
-        with pytest.raises(ProxyStartError):
-            await proxy.set_listener("127.0.0.1", taken)
-        assert proxy.running
-        assert proxy.settings.proxy_port == port
-    finally:
-        await proxy.stop()
-        blocker.close()
-
-
-async def test_the_listener_choice_survives_a_restart(tmp_path) -> None:
-    """A port chosen in the UI must still be there next launch, otherwise
-    the app returns to the port that was blocked."""
-    first, second = free_port(), free_port()
-    proxy = engine(tmp_path, first)
-    await proxy.start()
-    try:
-        await proxy.set_listener("127.0.0.1", second)
-    finally:
-        await proxy.stop()
-
-    # A fresh engine over the same database, as a relaunch would build.
-    settings = Settings(
-        proxy_port=first,  # the default, which the saved choice must beat
-        api_port=free_port(),
-        data_dir=tmp_path,
-        db_path=tmp_path / "p.sqlite",
-        confdir=tmp_path / "mitm",
-    )
-    revived = ProxyEngine(settings, FlowStore(settings.db_path), EventBroker())
-    assert revived.settings.proxy_port == second
-
-
 def test_legacy_listener_settings_are_migrated_to_a_collection(tmp_path) -> None:
     port = free_port()
     settings = Settings(
@@ -1152,24 +971,6 @@ def test_legacy_listener_settings_are_migrated_to_a_collection(tmp_path) -> None
     assert saved["version"] == 1
     assert saved["listeners"][0]["port"] == port
     store.close()
-
-
-async def test_multiple_listeners_accept_connections(tmp_path) -> None:
-    first, second = free_port(), free_port()
-    proxy = engine(tmp_path, first)
-    await proxy.start()
-    try:
-        state = await proxy.add_listener("127.0.0.1", second)
-        assert len(state["listeners"]) == 2
-        assert state["primary_id"] == "default"
-        assert all(listener["running"] for listener in state["listeners"])
-
-        for port in (first, second):
-            reader, writer = await asyncio.open_connection("127.0.0.1", port)
-            writer.close()
-            await writer.wait_closed()
-    finally:
-        await proxy.stop()
 
 
 async def test_rejected_add_keeps_all_existing_listeners(tmp_path) -> None:

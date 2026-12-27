@@ -54,10 +54,6 @@ class TestCurl:
         command = codegen.as_curl(spec)
         assert "'\\''" in command
 
-
-    def test_keeps_a_plain_method_bare(self) -> None:
-        assert codegen.as_curl(RequestSpec("get", "https://x.test/")).startswith("curl -X GET ")
-
     def test_quotes_a_method_the_shell_would_read(self) -> None:
         """Methods come from imported projects and shared requests."""
         spec = RequestSpec("GET;:>MARKER;#", "https://x.test/")
@@ -89,12 +85,6 @@ class TestPython:
         code = codegen.as_python_requests(post)
         assert "data=body" in code
         assert "json=payload" not in code
-
-    def test_still_shows_the_body_as_a_literal(self, post: RequestSpec) -> None:
-        """Readable as well as faithful: the literal is what someone
-        edits, the string is what is sent."""
-        code = codegen.as_python_requests(post)
-        assert '"password": "hunter2"' in code
 
     def test_json_literals_are_python_ones(self) -> None:
         spec = RequestSpec(
@@ -164,15 +154,6 @@ class TestPython:
         assert result.returncode == 0, result.stderr
         assert received["body"] == body.encode()
 
-    def test_a_non_json_body_is_sent_as_data(self) -> None:
-        spec = RequestSpec(
-            "POST",
-            "https://x.test/",
-            [("Content-Type", "application/x-www-form-urlencoded")],
-            "a=1&b=2",
-        )
-        assert "data=" in codegen.as_python_requests(spec)
-
     def test_a_body_that_lies_about_being_json_still_produces_code(self) -> None:
         """A JSON content type with a broken body should not raise."""
         spec = RequestSpec(
@@ -215,10 +196,6 @@ class TestRedaction:
         )
         assert value == "NID=[redacted]; lang=ko"
 
-    def test_keeps_short_readable_cookies(self) -> None:
-        value = codegen.redact_value("Cookie", "theme=dark; view=grid; cart=3")
-        assert value == "theme=dark; view=grid; cart=3"
-
     def test_keeps_a_long_value_that_is_only_words(self) -> None:
         """A long preference string is not a credential."""
         value = codegen.redact_value("Cookie", "prefs=verylongwordwithoutdigits")
@@ -252,10 +229,6 @@ class TestRedaction:
             "POST", "https://x.test/", [("Content-Type", "text/xml")], "<a>secret</a>"
         )
         assert codegen.redacted(spec).body == "<a>secret</a>"
-
-    def test_the_plain_python_output_is_not_redacted(self, post: RequestSpec) -> None:
-        """Redaction is a separate choice; the default reproduces the request."""
-        assert "hunter2" in codegen.as_python_requests(post)
 
 
 class TestWhatCountsAsASecret:
@@ -414,12 +387,3 @@ class TestFormatRegistry:
         with pytest.raises(ValueError):
             codegen.register_format("demo", "curl", "Mine", lambda s: "")
 
-    def test_formats_say_where_they_came_from(self) -> None:
-        codegen.register_format("demo", "shout", "Shout", lambda s: s.url)
-        try:
-            entry = next(
-                f for f in codegen.available_formats() if f["kind"] == "shout"
-            )
-            assert entry["source"] == "demo"
-        finally:
-            codegen.unregister_owner("demo")

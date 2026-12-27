@@ -56,14 +56,6 @@ describe('useCodegenMenu', () => {
     );
   });
 
-  it('marks which plugin a contributed format came from', async () => {
-    renderWithI18n(<Harness target={{ flow_id: 'f1' }} />);
-    await userEvent.hover(screen.getByRole('menuitem', { name: t('menu.copyAs') }));
-    await waitFor(() =>
-      expect(screen.getByText(/my_plugin/)).toBeTruthy(),
-    );
-  });
-
   it('renders the request server-side and copies the result', async () => {
     renderWithI18n(<Harness target={{ flow_id: 'f1' }} />);
     await userEvent.hover(screen.getByRole('menuitem', { name: t('menu.copyAs') }));

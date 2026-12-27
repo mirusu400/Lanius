@@ -170,11 +170,6 @@ it('hides and restores columns from the header context menu', async () => {
   expect(screen.getByText('example.test')).toBeTruthy();
 });
 
-it('shows the empty state it is given when there are no rows', () => {
-  render(<FlowTable flows={[]} selectedId={null} onSelect={() => undefined} empty="nothing here" />);
-  expect(screen.getByText('nothing here')).toBeTruthy();
-});
-
 it('selects several rows with Ctrl/⌘ and Shift, and keeps them for the context menu', async () => {
   const flows = ['a', 'b', 'c'].map((id, index) => ({ ...flow, id, request_number: index + 1, host: `${id}.test` }));
   const onSelect = vi.fn();

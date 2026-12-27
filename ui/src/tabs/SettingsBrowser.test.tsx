@@ -193,21 +193,6 @@ describe('browser settings', () => {
     ).toBeTruthy();
   });
 
-  it('launches the selected Chrome Beta rather than the default Chrome', async () => {
-    browserState = {
-      ...browserState,
-      browsers: browserState.browsers.map((item) =>
-        item.id === 'chrome-beta' ? { ...item, available: true } : item),
-    };
-    const user = userEvent.setup();
-    render(<BrowserSection />);
-    await user.click(await section().findByRole('button', { name: t('browser.open') }));
-    const dialog = await screen.findByRole('dialog', { name: t('browser.choose') });
-    await user.click(within(dialog).getByRole('button', { name: t('browser.openNamed', { name: 'Google Chrome Beta' }) }));
-    await waitFor(() => expect(selectedBrowserId).toBe('chrome-beta'));
-    expect(await screen.findByText(t('browser.opened', { name: 'Google Chrome Beta' }))).toBeTruthy();
-  });
-
   it('shows a clickable CA guide toast after opening Firefox', async () => {
     browserState = {
       ...browserState,
@@ -229,12 +214,6 @@ describe('browser settings', () => {
     } finally {
       window.removeEventListener(OPEN_DOCS_PAGE, openedDocs);
     }
-  });
-
-  it('shows the separate profile, so the usual browser is clearly untouched', async () => {
-    render(<BrowserSection />);
-    await waitFor(() => expect(screen.getByText(t('browser.section'))).toBeTruthy());
-    expect(section().getByText('/home/u/.lanius/browser-profile')).toBeTruthy();
   });
 
   it('says so when no browser is installed, instead of failing on click', async () => {

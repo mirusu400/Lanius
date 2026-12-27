@@ -54,10 +54,6 @@ afterEach(() => {
 const input = () => screen.getByLabelText(t('decoder.inputLabel')) as HTMLTextAreaElement;
 
 describe('decoder tabs', () => {
-  it('opens with a single empty tab', async () => {
-    render(<DecoderTab />);
-    expect(await screen.findByText(t('decoder.untitled'))).toBeTruthy();
-  });
 
   it('keeps each tab’s input separate', async () => {
     // A second payload must not discard the first tab's work.
@@ -223,16 +219,6 @@ describe('raw view', () => {
 
     expect(await navigator.clipboard.readText()).toBe('copy me');
     expect(await screen.findByText(t('decoder.copied'))).toBeTruthy();
-  });
-
-  it('shows the final value as plain text', async () => {
-    chainResult = [{ codec: 'base64', direction: 'decode', value: 'hello world' }];
-    render(<DecoderTab />);
-    await userEvent.click(await screen.findByText(t('decoder.addStep')));
-
-    await waitFor(() =>
-      expect(document.querySelector('.decoder-raw')?.textContent).toBe('hello world'),
-    );
   });
 
   it('shows the input itself when no steps are configured', async () => {

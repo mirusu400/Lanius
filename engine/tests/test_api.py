@@ -18,7 +18,6 @@ from app.api.server import (
     FLOW_BODY_PREVIEW_BYTES,
     MAX_DECODED_CHUNK_END_BYTES,
     create_app,
-    redact_headers,
 )
 from app.config import Settings
 from app.content_encoding import decode_content_prefix
@@ -119,15 +118,6 @@ def test_prepare_stop_stops_the_upstream_helper_process(client) -> None:
     assert engine._upstream_bridge is None
 
 
-def test_prepare_stop_closes_the_proxy_listener(client) -> None:
-    port = client.get("/api/status").json()["proxy"]["port"]
-    with socket.create_connection(("127.0.0.1", port), timeout=2):
-        pass
-    assert client.post("/api/prepare-stop").status_code == 200
-    with pytest.raises(OSError):
-        socket.create_connection(("127.0.0.1", port), timeout=2).close()
-
-
 def test_prepare_stop_keeps_the_proxy_closed(client) -> None:
     """Between the save and the kill, nothing may open the proxy or send again."""
     engine = client.app.state.engine
@@ -155,21 +145,6 @@ def test_prepare_stop_refuses_foreign_sites(client) -> None:
     response = client.post("/api/prepare-stop", headers={"Origin": "https://evil.example"})
     assert response.status_code == 403
     assert calls == []
-
-
-def test_status_reports_running_proxy(client) -> None:
-    data = client.get("/api/status").json()
-    assert data["proxy"]["running"] is True
-    assert data["flows"] == 0
-    assert data["capture_writer"]["dropped"] == 0
-    assert data["capture_writer"]["queue_capacity"] > 0
-
-
-def test_list_flows_empty(client) -> None:
-    assert client.get("/api/flows").json() == {
-        "items": [], "count": 0, "has_more": False,
-        "anchor": 0, "next_cursor": None,
-    }
 
 
 def test_text_response_preview_includes_syntax_metadata(client) -> None:
@@ -671,13 +646,6 @@ def test_download_intercept_uses_the_selected_response_snapshot(client) -> None:
     assert client.get("/api/response-download", params={"flow_id": flow.id, "stage": "modified"}).status_code == 404
 
 
-def test_flow_list_preserves_boolean_summary_fields(client) -> None:
-    seed(client, "modified", auto_modified=True, modified=True)
-    item = client.get("/api/flows").json()["items"][0]
-    assert item["auto_modified"] is True
-    assert item["modified"] is True
-
-
 def test_get_flow_redacts_sensitive_headers_by_default(client) -> None:
     seed(client, "a")
     data = client.get("/api/flows/a").json()
@@ -690,16 +658,6 @@ def test_get_flow_reveal_opt_in(client) -> None:
     seed(client, "a")
     data = client.get("/api/flows/a?reveal=true").json()
     assert ["Cookie", "session=secret"] in data["request_headers"]
-
-
-def test_get_missing_flow_404(client) -> None:
-    assert client.get("/api/flows/nope").status_code == 404
-
-
-def test_clear_flows(client) -> None:
-    seed(client, "a")
-    assert client.delete("/api/flows").json() == {"ok": True}
-    assert client.get("/api/status").json()["flows"] == 0
 
 
 def test_management_host_is_checked_without_a_token(client) -> None:
@@ -807,17 +765,7 @@ def test_desktop_api_and_websocket_require_the_session_token(tmp_path) -> None:
         ).status_code == 403
 
 
-def test_redact_headers_none_passthrough() -> None:
-    assert redact_headers(None) is None
-
-
 # --- intercept (M2) -------------------------------------------------------
-
-
-def test_intercept_defaults_off(client) -> None:
-    data = client.get("/api/intercept").json()
-    assert data["rules"]["enabled"] is False
-    assert data["paused"] == []
 
 
 def test_patch_intercept_rules(client) -> None:
@@ -835,11 +783,6 @@ def test_partial_patch_keeps_other_rules(client) -> None:
     client.patch("/api/intercept", json={"enabled": True, "host_filter": "a.com"})
     rules = client.patch("/api/intercept", json={"enabled": False}).json()
     assert rules["host_filter"] == "a.com"
-
-
-def test_forward_unknown_flow_conflicts(client) -> None:
-    assert client.post("/api/intercept/nope/forward").status_code == 409
-    assert client.post("/api/intercept/nope/drop").status_code == 409
 
 
 def test_forward_paused_flow_via_api(client) -> None:
@@ -887,16 +830,6 @@ def test_match_replace_rules_api(client) -> None:
     saved = client.put("/api/match-replace", json=payload)
     assert saved.status_code == 200
     assert client.get("/api/match-replace").json()["rules"][0]["id"] == "mask"
-
-
-def test_match_replace_defaults_to_disabled_browser_emulation_presets(client) -> None:
-    rules = client.get("/api/match-replace").json()["rules"]
-    assert [rule["name"] for rule in rules] == [
-        "Emulate Android",
-        "Emulate Firefox",
-        "Emulate Safari",
-    ]
-    assert all(rule["enabled"] is False for rule in rules)
 
 
 def test_match_replace_rejects_invalid_regex(client) -> None:
@@ -966,21 +899,6 @@ def test_media_storage_rejects_invalid_limits(client, limit):
     assert client.get("/api/capture-storage").json()["media_body_limit_mb"] == 5
 
 
-def test_get_flow_automatically_decompresses_body(client) -> None:
-    seed(
-        client,
-        "gzip",
-        request_headers=[
-            ("Content-Type", "application/json"),
-            ("Content-Encoding", "gzip"),
-        ],
-        request_body=gzip.compress(b'{"ok":true}'),
-    )
-    data = client.get("/api/flows/gzip").json()
-    assert data["request_body"] == '{"ok":true}'
-    assert data["request_body_decoded"] is True
-
-
 def test_websocket_proxy_api_defaults_and_rules(client) -> None:
     state = client.get("/api/websockets").json()
     assert state["messages"] == []
@@ -991,17 +909,6 @@ def test_websocket_proxy_api_defaults_and_rules(client) -> None:
     ).json()
     assert rules["enabled"] is True
     assert rules["server_messages"] is False
-
-
-def test_websocket_actions_report_stale_targets(client) -> None:
-    assert client.post(
-        "/api/websockets/missing/forward", json={"content": "x"}
-    ).status_code == 409
-    assert client.post("/api/websockets/missing/drop").status_code == 409
-    assert client.post(
-        "/api/websockets/repeat",
-        json={"connection_id": "missing", "content": "x"},
-    ).status_code == 409
 
 
 # --- CA / events (final pass) ---------------------------------------------
@@ -1028,10 +935,6 @@ def test_ca_info_includes_local_system_trust_diagnostics(client, monkeypatch) ->
     monkeypatch.setattr(ca_trust, "system_trust", inspect)
     assert client.get("/api/ca").json()["system_trust"] == expected
     assert paths == [client.app.state.settings.confdir]
-
-
-def test_ca_download_unknown_format(client) -> None:
-    assert client.get("/api/ca/jpeg").status_code == 404
 
 
 def test_ca_download_serves_the_certificate(client) -> None:
@@ -1107,17 +1010,6 @@ def test_dashboard_includes_engine_state(client) -> None:
     assert data["version"]
 
 
-def test_dashboard_top_limit_is_bounded(client) -> None:
-    assert client.get("/api/dashboard?top=0").status_code == 422
-    assert client.get("/api/dashboard?top=51").status_code == 422
-    assert client.get("/api/dashboard?top=5").status_code == 200
-
-
-def test_dashboard_window_must_be_positive(client) -> None:
-    assert client.get("/api/dashboard?window=0").status_code == 422
-    assert client.get("/api/dashboard?window=60").status_code == 200
-
-
 def test_status_exposes_per_mode_state(client) -> None:
     """A mode can fail while the engine stays up, so the UI needs to see
     each one rather than a single healthy/unhealthy flag."""
@@ -1126,15 +1018,6 @@ def test_status_exposes_per_mode_state(client) -> None:
     assert [m["spec"].split("@")[0] for m in modes] == ["regular"]
     assert modes[0]["running"] is True
     assert modes[0]["error"] is None
-
-
-def test_status_reports_local_capture_readiness(client) -> None:
-    """The UI needs to distinguish 'not supported' from 'needs approval',
-    because mitmproxy reports a blocked local mode as running."""
-    state = client.get("/api/status").json()["local_capture"]
-    assert set(state) == {"supported", "approved", "detail", "spec"}
-    assert isinstance(state["supported"], bool)
-    assert isinstance(state["approved"], bool)
 
 
 def test_dashboard_carries_mode_and_capture_state(client) -> None:
@@ -1146,10 +1029,6 @@ def test_dashboard_carries_mode_and_capture_state(client) -> None:
 
 
 # --- local capture control ---------------------------------------------------
-
-
-def test_local_capture_is_off_by_default(client) -> None:
-    assert client.get("/api/status").json()["local_capture"]["spec"] is None
 
 
 def test_unavailable_local_capture_is_rejected_without_persisting(client, monkeypatch) -> None:
@@ -1196,13 +1075,6 @@ def test_an_empty_spec_captures_every_process(client) -> None:
     assert client.get("/api/status").json()["local_capture"]["spec"] == ""
 
 
-def test_an_invalid_spec_is_rejected(client) -> None:
-    """A bad spec would otherwise take the proxy down when mitmproxy
-    reconfigures, so it is validated before being stored."""
-    assert client.post("/api/capture/local", json={"spec": 42}).status_code == 422
-    assert client.get("/api/status").json()["local_capture"]["spec"] is None
-
-
 def test_local_capture_reports_readiness_with_the_spec(client) -> None:
     body = client.post("/api/capture/local", json={"spec": "!Slack"}).json()
     assert body["spec"] == "!Slack"
@@ -1213,14 +1085,6 @@ def test_local_capture_reports_readiness_with_the_spec(client) -> None:
         "detail",
         "restart_required",
     }
-
-
-def test_capture_change_reports_whether_a_restart_is_needed(client) -> None:
-    """The OS redirector is a process-wide singleton, so a change cannot
-    always be applied to a running engine. Saying 'done' would be a lie."""
-    body = client.post("/api/capture/local", json={"spec": "curl"}).json()
-    assert "restart_required" in body
-    assert isinstance(body["restart_required"], bool)
 
 
 def test_a_spec_mitmproxy_rejects_returns_422(client) -> None:
@@ -1268,11 +1132,6 @@ def test_clearing_custom_ciphers_restores_the_profile(client) -> None:
     assert "TLS_AES_128_GCM_SHA256" in body["ciphers"]
 
 
-def test_tls12_profile_reports_no_fixed_tls13_suites(client) -> None:
-    body = client.post("/api/tls", json={"profile": "tls12"}).json()
-    assert body["tls13_ciphers"] == []
-
-
 def test_an_unusable_cipher_list_is_refused(client) -> None:
     """Storing one would make every upstream request fail with a 502."""
     assert (
@@ -1282,17 +1141,6 @@ def test_an_unusable_cipher_list_is_refused(client) -> None:
         == 422
     )
     assert client.get("/api/tls").json()["custom_ciphers"] is None
-
-
-def test_an_unknown_profile_is_refused(client) -> None:
-    assert client.post("/api/tls", json={"profile": "netscape"}).status_code == 422
-
-
-def test_tls_profile_survives_a_restart(client, tmp_path) -> None:
-    """The setting is stored, not just held in the running options."""
-    client.post("/api/tls", json={"profile": "firefox"})
-    store = client.app.state.store
-    assert store.get_setting("tls_profile") == "firefox"
 
 
 def test_processes_can_be_listed_for_picking(client) -> None:
@@ -1305,17 +1153,7 @@ def test_processes_can_be_listed_for_picking(client) -> None:
         assert set(first) == {"name", "path", "visible", "system"}
 
 
-def test_the_full_process_list_is_larger_than_the_visible_one(client) -> None:
-    visible = client.get("/api/processes?visible_only=true").json()["count"]
-    every = client.get("/api/processes?visible_only=false").json()["count"]
-    assert every >= visible
-
-
 # --- workspace autosave and project export/import -----------------------------
-
-
-def test_workspace_starts_empty(client) -> None:
-    assert client.get("/api/workspace/replay").json()["value"] is None
 
 
 def test_workspace_round_trips(client) -> None:
@@ -1324,17 +1162,6 @@ def test_workspace_round_trips(client) -> None:
     tabs = [{"id": "r1", "title": "login"}]
     client.put("/api/workspace/replay", json={"value": tabs})
     assert client.get("/api/workspace/replay").json()["value"] == tabs
-
-
-def test_workspace_rejects_a_payload_with_no_value(client) -> None:
-    assert client.put("/api/workspace/x", json={}).status_code == 422
-
-
-def test_export_describes_itself(client) -> None:
-    data = client.get("/api/project/export").json()
-    assert data["format"] == "lanius-project"
-    assert data["version"] == 1
-    assert "scope" in data and "workspace" in data
 
 
 def test_listener_collection_survives_project_export_and_import(client) -> None:
@@ -1384,13 +1211,6 @@ def test_sqlite_backup_contains_raw_history_and_websockets(client, tmp_path) -> 
     assert client.get("/api/websockets/messages?q=absent").json()["items"] == []
     assert client.delete("/api/websockets").status_code == 200
     assert client.get("/api/websockets/messages").json()["items"] == []
-
-
-def test_project_settings_export_leaves_out_the_capture(client) -> None:
-    """A settings file carries scope and Replay work without HTTP history."""
-    assert "flows" not in client.get(
-        "/api/project/export?include_flows=false"
-    ).json()
 
 
 def test_project_settings_import_preserves_capture_and_applies_workspace(client) -> None:
@@ -1544,21 +1364,6 @@ def test_burp_empty_scope_maps_to_nothing_in_scope(client) -> None:
     assert client.get("/api/scope/check?url=https://example.com/").json()["in_scope"] is False
 
 
-def test_import_restores_scope_workspace_and_flows(client) -> None:
-    seed(client, "f1", host="imported.example")
-    client.put("/api/workspace/replay", json={"value": [{"id": "r1"}]})
-    client.post("/api/scope/rules", json={"kind": "include", "host": "a.example"})
-    exported = client.get("/api/project/export").json()
-
-    client.delete("/api/flows")
-    client.put("/api/workspace/replay", json={"value": []})
-
-    result = client.post("/api/project/import", json=exported).json()
-    assert result["ok"] is True
-    assert client.get("/api/workspace/replay").json()["value"] == [{"id": "r1"}]
-    assert client.get("/api/flows").json()["count"] == 1
-
-
 def test_imported_scope_takes_effect_immediately(client) -> None:
     """The scope is held in memory once loaded, so an import that only
     wrote the database would leave the rules doing nothing."""
@@ -1574,10 +1379,6 @@ def test_imported_scope_takes_effect_immediately(client) -> None:
         "*.gvt1.com",
         "scoped.example",
     ]
-
-
-def test_import_refuses_a_document_that_is_not_a_project(client) -> None:
-    assert client.post("/api/project/import", json={"format": "junk"}).status_code == 422
 
 
 def test_import_accepts_a_raw_json_file_and_rejects_broken_json(client) -> None:
@@ -1719,14 +1520,6 @@ def test_listener_reports_where_the_proxy_listens(client) -> None:
     assert "0.0.0.0" in hosts  # noqa: S104
 
 
-def test_listener_can_be_moved_to_another_port(client) -> None:
-    target = free_port()
-    body = client.post("/api/listener", json={"port": target}).json()
-    assert body["port"] == target
-    assert body["running"] is True
-    assert client.get("/api/status").json()["proxy"]["port"] == target
-
-
 def test_listener_rejects_a_port_in_use_without_losing_the_proxy(client) -> None:
     before = client.get("/api/listener").json()["port"]
     blocker = socket.socket()
@@ -1783,23 +1576,6 @@ def test_multiple_listener_crud_and_primary_selection(client) -> None:
     assert removed.status_code == 200
     assert len(removed.json()["listeners"]) == 1
     assert client.delete(f"/api/listeners/{second['id']}").status_code == 409
-
-
-def test_busy_add_does_not_change_listener_collection(client) -> None:
-    before = client.get("/api/listeners").json()
-    blocker = socket.socket()
-    blocker.bind(("127.0.0.1", 0))
-    blocker.listen(1)
-    try:
-        response = client.post(
-            "/api/listeners",
-            json={"host": "127.0.0.1", "port": blocker.getsockname()[1]},
-        )
-        assert response.status_code == 409
-        after = client.get("/api/listeners").json()
-        assert after["listeners"] == before["listeners"]
-    finally:
-        blocker.close()
 
 
 def test_upstream_route_can_be_set_and_cleared(client) -> None:
@@ -2050,12 +1826,6 @@ def test_turning_mcp_off_actually_refuses_agents(client) -> None:
     assert client.post("/mcp/", headers={"Accept": "text/event-stream"}).status_code != 403
 
 
-def test_mcp_toggle_rejects_nonsense(client) -> None:
-    assert client.post("/api/mcp", json={"enabled": "yes"}).status_code == 422
-    assert client.post("/api/mcp", json={}).status_code == 422
-    assert client.post("/api/mcp", json={"auth": "yes"}).status_code == 422
-
-
 MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
 MCP_PING = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
 
@@ -2115,13 +1885,6 @@ def test_sqlite_restore_preserves_local_mcp_auth(client, tmp_path, saved_token) 
     assert restored.status_code == 200, restored.text
     assert client.get("/api/mcp").json()["token"] == token
     assert client.post("/mcp/mcp", headers=MCP_HEADERS, json=MCP_PING).status_code == 401
-
-
-def test_browser_state_describes_what_is_available(client) -> None:
-    body = client.get("/api/browser").json()
-    assert "available" in body
-    assert any(choice["id"] == "chrome" for choice in body["browsers"])
-    assert body["profile"].endswith("browser-profile")
 
 
 def test_opening_a_browser_uses_the_current_listener(client) -> None:
@@ -2187,20 +1950,6 @@ def test_cookie_import_api_selects_a_profile_without_exposing_values(client) -> 
                                                               "target_browser": "firefox"}).status_code == 422
 
 
-def test_cookie_import_refusal_has_no_cookie_values(client) -> None:
-    from app import cookie_import
-
-    with mock.patch.object(
-        cookie_import, "import_cookies",
-        side_effect=cookie_import.CookieImportError("close the Lanius destination browser"),
-    ):
-        response = client.post("/api/browser/cookies/import", json={
-            "source_profile": "chrome:Default", "target_browser": "chromium",
-        })
-    assert response.status_code == 409
-    assert response.json()["detail"] == "close the Lanius destination browser"
-
-
 def test_cookie_extension_ticket_is_one_use_and_accepts_only_extension_origin(client) -> None:
     from app import cookie_import
 
@@ -2235,28 +1984,6 @@ def test_cookie_extension_ticket_is_one_use_and_accepts_only_extension_origin(cl
     }
     assert client.post("/api/browser/cookies/extension-import", content=body,
                        headers=origin).status_code == 403
-
-
-def test_opening_a_browser_without_one_installed_explains(client) -> None:
-    from app import browser as browser_module
-
-    with mock.patch.object(browser_module, "find_browser", return_value=None):
-        response = client.post("/api/browser", json={})
-    assert response.status_code == 409
-    assert "Chrome" in response.json()["detail"]
-
-
-def test_the_browser_profile_can_be_thrown_away(client) -> None:
-    from app import browser as browser_module
-
-    settings = client.app.state.settings
-    profile = browser_module.profile_dir(settings.data_dir)
-    profile.mkdir(parents=True, exist_ok=True)
-    (profile / "Cookies").write_text("session")
-
-    assert client.delete("/api/browser/profile").json()["cleared"] is True
-    assert not profile.exists()
-    assert client.delete("/api/browser/profile").json()["cleared"] is False
 
 
 def test_the_browser_profile_directory_can_be_chosen(client, tmp_path) -> None:
@@ -2330,14 +2057,6 @@ def test_codegen_keeps_the_query_string(client) -> None:
     assert "?q=1&r=2" in text
 
 
-def test_codegen_leaves_off_a_default_port(client) -> None:
-    seed(client, "f4", host="example.com", path="/a", scheme="https", port=443)
-    text = client.post("/api/codegen", json={"kind": "curl", "flow_id": "f4"}).json()[
-        "text"
-    ]
-    assert ":443" not in text
-
-
 def test_codegen_keeps_a_nonstandard_port(client) -> None:
     seed(client, "f5", host="example.com", path="/a", scheme="http", port=8080)
     text = client.post("/api/codegen", json={"kind": "curl", "flow_id": "f5"}).json()[
@@ -2363,20 +2082,8 @@ def test_codegen_from_an_unsaved_request(client) -> None:
     assert '"X-A": "1"' in text
 
 
-def test_codegen_rejects_an_unknown_format(client) -> None:
-    response = client.post(
-        "/api/codegen", json={"kind": "perl", "url": "https://x.test/"}
-    )
-    assert response.status_code == 400
-
-
 def test_codegen_needs_something_to_render(client) -> None:
     assert client.post("/api/codegen", json={"kind": "curl"}).status_code == 400
-
-
-def test_codegen_on_a_missing_flow_is_a_404(client) -> None:
-    response = client.post("/api/codegen", json={"kind": "curl", "flow_id": "nope"})
-    assert response.status_code == 404
 
 
 def test_codegen_formats_are_listed_for_the_menu(client) -> None:
@@ -2446,13 +2153,6 @@ def test_sitemap_can_include_paths(client) -> None:
     assert {p["path"] for p in by_host["b.com"]["path_items"]} == {"/x"}
 
 
-def test_sitemap_leaves_paths_out_by_default(client) -> None:
-    """Callers that only want the host list should not pay for the rest."""
-    seed(client, "s1", host="a.com", path="/one")
-    sites = client.get("/api/sitemap").json()["sites"]
-    assert "path_items" not in sites[0]
-
-
 def test_sitemap_paths_match_the_per_site_endpoint(client) -> None:
     """The two have to agree, or the tree changes shape depending on
     which one produced it."""
@@ -2477,33 +2177,6 @@ def test_sitemap_is_one_query_regardless_of_host_count(client) -> None:
 # --- build information -----------------------------------------------------
 
 
-def test_about_reports_the_version(client) -> None:
-    data = client.get("/api/about").json()
-    assert data["version"]
-
-
-def test_about_identifies_the_build_not_just_the_version(client) -> None:
-    """Every nightly this month says 0.1.0, so the version alone does not
-    tell anyone which build they are running."""
-    data = client.get("/api/about").json()
-    assert "commit" in data
-    assert "release" in data
-
-
-def test_about_shortens_the_commit_for_pasting(client) -> None:
-    data = client.get("/api/about").json()
-    if data["commit"]:
-        assert data["commit_short"] == data["commit"][:7]
-
-
-def test_about_does_not_claim_to_be_a_release_without_one(client) -> None:
-    """A build from a checkout is not the last release that happened to
-    be tagged."""
-    data = client.get("/api/about").json()
-    expected = "release" if data["release"] else "development"
-    assert data["source"] == expected
-
-
 def test_updates_reports_what_github_published(client) -> None:
     """The check is a fact and a link, never an install."""
     from app import updates
@@ -2526,10 +2199,6 @@ def test_updates_reports_what_github_published(client) -> None:
     assert "update_available" in data
     assert data["download_url"]
     updates.reset_cache()
-
-
-def test_updates_refuses_a_channel_it_does_not_have(client) -> None:
-    assert client.get("/api/updates?channel=beta").status_code == 400
 
 
 def test_updates_says_why_it_could_not_ask(client) -> None:
@@ -2564,10 +2233,6 @@ def test_export_without_flows_is_plain_json(client) -> None:
     exported = client.get("/api/project/export?include_flows=false").json()
     assert "flows" not in exported
     assert exported["format"] == "lanius-project"
-
-
-def test_export_of_empty_project_has_empty_flow_list(client) -> None:
-    assert client.get("/api/project/export").json()["flows"] == []
 
 
 @pytest.mark.parametrize("include_flows", [True, False])

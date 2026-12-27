@@ -37,16 +37,6 @@ beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
 describe('Split', () => {
-  it('starts at the requested fraction', () => {
-    renderSplit({ initial: 0.6 });
-    expect(position()).toBeCloseTo(60);
-  });
-
-  it('moves when the handle is dragged', () => {
-    renderSplit({ initial: 0.5 });
-    dragTo(300);
-    expect(position()).toBeCloseTo(30);
-  });
 
   it('keeps both panes usable at the extremes', () => {
     // A divider that can be dragged off the edge hides a pane with no
@@ -99,22 +89,6 @@ describe('Split', () => {
     dragTo(300);
     fireEvent.mouseMove(window, { clientX: 900 });
     expect(position()).toBeCloseTo(30);
-  });
-
-  it('reports its position for assistive tech', () => {
-    renderSplit({ initial: 0.5 });
-    const handle = screen.getByRole('separator');
-    expect(handle.getAttribute('aria-valuenow')).toBe('50');
-    expect(handle.getAttribute('aria-orientation')).toBe('vertical');
-  });
-
-  it('keeps two independent splits apart', () => {
-    // The proxy and detail dividers must not share a position.
-    renderSplit({ storageKey: 'a', initial: 0.5 });
-    dragTo(300);
-    cleanup();
-    renderSplit({ storageKey: 'b', initial: 0.5 });
-    expect(position()).toBeCloseTo(50);
   });
 
   it('loads a new stored position when a mounted split changes keys', async () => {

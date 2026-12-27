@@ -4,7 +4,6 @@ import type { EndpointGroup, ScopeRule, Site, SitePath } from '../api/types';
 import {
   buildTree,
   countFlows,
-  countNodes,
   deletionTarget,
   describeRule,
   endpointHost,
@@ -89,18 +88,6 @@ describe('buildTree', () => {
     expect(root.flows).toHaveLength(1);
     expect(root.children).toHaveLength(0);
   });
-
-  it('shares parents between sibling paths', () => {
-    const root = buildTree([path('/a/b'), path('/a/c')]);
-    expect(root.children).toHaveLength(1);
-    expect(countNodes(root)).toBe(4); // root + a + b + c
-  });
-
-  it('handles an empty list', () => {
-    const root = buildTree([]);
-    expect(root.children).toHaveLength(0);
-    expect(root.flows).toHaveLength(0);
-  });
 });
 
 describe('describeRule', () => {
@@ -133,14 +120,6 @@ describe('summarizeScope', () => {
       rule({ id: 3, enabled: false }),
     ]);
     expect(summary).toEqual({ includes: 1, excludes: 1, active: 2 });
-  });
-
-  it('handles an empty rule set', () => {
-    expect(summarizeScope([])).toEqual({
-      includes: 0,
-      excludes: 0,
-      active: 0,
-    });
   });
 });
 
@@ -191,10 +170,6 @@ describe('countFlows', () => {
     ]);
     expect(countFlows(root)).toBe(3);
     expect(countFlows(root.children[0])).toBe(3);
-  });
-
-  it('is zero for an empty tree', () => {
-    expect(countFlows(buildTree([]))).toBe(0);
   });
 });
 

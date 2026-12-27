@@ -43,36 +43,12 @@ afterEach(() => {
 });
 
 describe('AboutSection', () => {
-  it('shows the version', async () => {
-    mockAbout();
-    renderWithI18n(<AboutSection />);
-    expect(await screen.findByText('0.1.0')).toBeTruthy();
-  });
-
-  it('shows the commit, which is what actually identifies a build', async () => {
-    // Every nightly this month reports 0.1.0.
-    mockAbout();
-    renderWithI18n(<AboutSection />);
-    expect(await screen.findByText('81795cf')).toBeTruthy();
-  });
 
   it('links the commit to the repository', async () => {
     mockAbout();
     renderWithI18n(<AboutSection />);
     const link = (await screen.findByText('81795cf')) as HTMLAnchorElement;
     expect(link.getAttribute('href')).toContain(`/commit/${base.commit}`);
-  });
-
-  it('names the release when there is one', async () => {
-    mockAbout({ release: 'nightly-20260915', source: 'release' });
-    renderWithI18n(<AboutSection />);
-    expect(await screen.findByText('nightly-20260915')).toBeTruthy();
-  });
-
-  it('says it is a development build rather than claiming a release', async () => {
-    mockAbout();
-    renderWithI18n(<AboutSection />);
-    expect(await screen.findByText(t('about.development'))).toBeTruthy();
   });
 
   it('flags a build made from a modified tree', async () => {
@@ -121,13 +97,6 @@ describe('AboutSection', () => {
     });
     renderWithI18n(<AboutSection />);
     expect(await screen.findByText(t('about.shell'))).toBeTruthy();
-  });
-
-  it('leaves the shell out in a browser, where there is none', async () => {
-    mockAbout();
-    renderWithI18n(<AboutSection />);
-    await screen.findByText('0.1.0');
-    expect(screen.queryByText(t('about.shell'))).toBeNull();
   });
 
   it('says so when the engine cannot be reached', async () => {

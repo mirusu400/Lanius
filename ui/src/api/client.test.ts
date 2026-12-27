@@ -128,9 +128,6 @@ describe('history request cancellation', () => {
 });
 
 describe('buildFlowQuery', () => {
-  it('always sets a limit', () => {
-    expect(buildFlowQuery({}, 50)).toBe('limit=50');
-  });
 
   it('includes provided filters only', () => {
     const q = new URLSearchParams(

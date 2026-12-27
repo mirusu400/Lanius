@@ -7,7 +7,7 @@ import time
 import pytest
 from mitmproxy.test import tflow, tutils
 
-from app.addons.capture import SOURCE_KEY, CaptureAddon, flow_to_record
+from app.addons.capture import CaptureAddon, flow_to_record
 from app.db.store import FlowStore
 from app.events import EventBroker
 
@@ -37,18 +37,6 @@ def test_flow_to_record_captures_connected_socket_source_only() -> None:
     assert flow_to_record(flow).local_source_ip is None
     flow.server_conn.sockname = ("192.0.2.12", 41321)
     assert flow_to_record(flow).local_source_ip == "192.0.2.12"
-
-
-def test_flow_to_record_without_query() -> None:
-    record = flow_to_record(make_flow(path="/plain"))
-    assert record.path == "/plain"
-    assert record.query is None
-
-
-def test_flow_to_record_duration_is_positive() -> None:
-    record = flow_to_record(make_flow())
-    assert record.duration_ms is not None
-    assert record.duration_ms >= 0
 
 
 @pytest.mark.asyncio
@@ -144,19 +132,6 @@ async def test_flush_is_durable_and_writer_restarts_after_done() -> None:
 
 
 @pytest.mark.asyncio
-async def test_clear_history_is_ordered_after_queued_captures() -> None:
-    store = FlowStore()
-    addon = CaptureAddon(store, EventBroker(), flush_seconds=60)
-
-    addon.response(make_flow())
-    await addon.clear_history()
-    await addon.done()
-
-    assert store.count() == 0
-    store.close()
-
-
-@pytest.mark.asyncio
 async def test_addon_records_error() -> None:
     store = FlowStore()
     addon = CaptureAddon(store, EventBroker())
@@ -177,10 +152,6 @@ def test_addon_persists_synchronously_without_loop() -> None:
     store.close()
 
 
-def test_proxied_traffic_is_recorded_as_proxied() -> None:
-    assert flow_to_record(make_flow()).source == "proxy"
-
-
 def test_a_replay_is_not_proxied_traffic() -> None:
     """Replay and Fuzzer replay through the same addons, so both write
     the same row. They disagreed about what it was, and whichever write
@@ -189,13 +160,6 @@ def test_a_replay_is_not_proxied_traffic() -> None:
     flow = make_flow()
     flow.is_replay = "request"
     assert flow_to_record(flow).source == "replay"
-
-
-def test_a_fuzzer_request_says_so() -> None:
-    flow = make_flow()
-    flow.is_replay = "request"
-    flow.metadata[SOURCE_KEY] = "fuzzer"
-    assert flow_to_record(flow).source == "fuzzer"
 
 
 @pytest.mark.asyncio

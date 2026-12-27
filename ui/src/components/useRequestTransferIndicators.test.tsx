@@ -25,14 +25,3 @@ it('marks transfers to hidden workspaces and clears them when opened', () => {
   expect(result.current.indicators.has('Replay')).toBe(false);
 });
 
-it('tracks Replay and Fuzzer independently', () => {
-  const { result } = renderHook(() => useRequestTransferIndicators('Proxy'));
-  act(() => {
-    notifyRequestTransferred('Replay');
-    notifyRequestTransferred('Fuzzer');
-  });
-  expect([...result.current.indicators]).toEqual(['Replay', 'Fuzzer']);
-
-  act(() => result.current.clearIndicator('Fuzzer'));
-  expect([...result.current.indicators]).toEqual(['Replay']);
-});

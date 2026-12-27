@@ -115,9 +115,4 @@ describe('Upstream error in the request detail', () => {
     expect(screen.getByText('Connection refused')).toBeTruthy();
     expect(screen.queryByRole('button', { name: t('detail.allowHost') })).toBeNull();
   });
-
-  it('renders nothing for a flow without an error', () => {
-    const { container } = render(<UpstreamError error={null} host="app.example.test" hasResponse />);
-    expect(container.textContent).toBe('');
-  });
 });

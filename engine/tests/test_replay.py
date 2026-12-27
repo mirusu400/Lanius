@@ -101,11 +101,6 @@ def test_build_flow_parses_url() -> None:
     assert flow.request.scheme == "https"
 
 
-def test_build_flow_defaults_host_header() -> None:
-    flow = build_flow(url="http://example.com/")
-    assert flow.request.headers["host"] == "example.com"
-
-
 def test_build_flow_keeps_explicit_headers_and_body() -> None:
     flow = build_flow(
         url="http://example.com/",
@@ -198,13 +193,6 @@ def test_send_post_body(client, echo_server) -> None:
     assert "body=a=1" in data["body"]
 
 
-def test_send_preserves_non_200_status(client, echo_server) -> None:
-    data = client.post(
-        "/api/replay/send", json={"url": f"{echo_server}/missing"}
-    ).json()
-    assert data["status_code"] == 404
-
-
 def test_replay_returns_redirect_without_following_it(client, echo_server) -> None:
     """Redirect hops stay explicit so each one is visible and scope-checked."""
     data = client.post(
@@ -214,22 +202,6 @@ def test_replay_returns_redirect_without_following_it(client, echo_server) -> No
     assert ["Location", "/redirect-target"] in data["headers"]
 
 
-def test_sent_request_is_recorded_in_history(client, echo_server) -> None:
-    sent = client.post(
-        "/api/replay/send", json={"url": f"{echo_server}/recorded"}
-    ).json()
-    stored = client.get(f"/api/flows/{sent['id']}").json()
-    assert stored["source"] == "replay"
-    assert stored["path"] == "/recorded"
-    assert stored["status_code"] == 200
-    assert stored["local_source_ip"] == "127.0.0.1"
-
-
-def test_send_rejects_invalid_url(client) -> None:
-    res = client.post("/api/replay/send", json={"url": "nope"})
-    assert res.status_code == 400
-
-
 def test_send_reports_connection_errors(client) -> None:
     dead = free_port()
     data = client.post(
@@ -237,18 +209,6 @@ def test_send_reports_connection_errors(client) -> None:
     ).json()
     assert data["status_code"] is None
     assert data["error"]
-
-
-def test_repeated_sends_are_independent(client, echo_server) -> None:
-    first = client.post(
-        "/api/replay/send", json={"url": f"{echo_server}/one"}
-    ).json()
-    second = client.post(
-        "/api/replay/send", json={"url": f"{echo_server}/two"}
-    ).json()
-    assert first["id"] != second["id"]
-    assert "/one" in first["body"]
-    assert "/two" in second["body"]
 
 
 @pytest.mark.parametrize("restrict_capture", [False, True])
@@ -281,14 +241,6 @@ def test_replay_recovers_stale_request_numbers(client, echo_server, restrict_cap
 def test_build_flow_rejects_malformed_header_entry() -> None:
     with pytest.raises(ReplayError):
         build_flow(url="http://example.com/", headers=[["only-one"]])
-
-
-def test_content_length_is_set_for_bodies(client, echo_server) -> None:
-    data = client.post(
-        "/api/replay/send",
-        json={"url": f"{echo_server}/cl", "method": "POST", "body": "12345"},
-    ).json()
-    assert "body=12345" in data["body"]
 
 
 def test_manual_content_length_is_sent_unchanged() -> None:

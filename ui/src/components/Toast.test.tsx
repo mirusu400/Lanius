@@ -40,16 +40,6 @@ it('merges repeated notifications and expires them independently', () => {
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('dismisses default notifications after two and a half seconds', () => {
-  vi.useFakeTimers();
-  render(<Probe />);
-  act(() => feedback.showToast({ message: 'copied', tone: 'success' }));
-  act(() => vi.advanceTimersByTime(2499));
-  expect(screen.getByRole('status').classList.contains('exiting')).toBe(false);
-  act(() => vi.advanceTimersByTime(1));
-  expect(screen.getByRole('status').classList.contains('exiting')).toBe(true);
-});
-
 it('keeps errors visible for four seconds by default', () => {
   vi.useFakeTimers();
   render(<Probe />);

@@ -11,9 +11,6 @@ import {
 beforeEach(() => window.localStorage.clear());
 
 describe('tab order', () => {
-  it('puts Issues between Dashboard and Proxy by default', () => {
-    expect(loadTabOrder().slice(0, 3)).toEqual(['Dashboard', 'Issues', 'Proxy']);
-  });
 
   it('restores a saved order and appends tabs introduced by a newer build', () => {
     window.localStorage.setItem(

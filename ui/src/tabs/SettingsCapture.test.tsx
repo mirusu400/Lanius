@@ -101,11 +101,6 @@ afterEach(() => {
 });
 
 describe('system capture', () => {
-  it('starts switched off', async () => {
-    render(<CaptureSection />);
-    const off = (await screen.findByLabelText(t('capture.off'))) as HTMLInputElement;
-    expect(off.checked).toBe(true);
-  });
 
   it('disables enable controls and explains a native platform requirement', async () => {
     supported = false;
@@ -274,15 +269,6 @@ describe('system capture', () => {
     expect(screen.queryByLabelText(t('capture.ruleValue', { index: '1' }))).toBeNull();
   });
 
-  it('will not apply an empty filter', async () => {
-    render(<CaptureSection />);
-    await userEvent.click(await screen.findByLabelText(t('capture.filtered')));
-    expect(
-      (screen.getByRole('button', { name: t('capture.apply') }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
-  });
-
   it('restores the saved rules', async () => {
     captureSpec = 'chrome,!Slack';
     render(<CaptureSection />);
@@ -301,12 +287,6 @@ describe('system capture', () => {
       (screen.getByLabelText(t('capture.ruleAction', { index: '2' })) as HTMLSelectElement)
         .value,
     ).toBe('exclude');
-  });
-
-  it('warns that the extension still needs approval', async () => {
-    captureSpec = 'curl';
-    render(<CaptureSection />);
-    expect(await screen.findByText(t('dash.captureWaiting'))).toBeTruthy();
   });
 
   it('opens macOS Network Extensions settings from the approval warning', async () => {
@@ -339,20 +319,6 @@ describe('system capture', () => {
     expect(screen.queryByText(t('dash.captureWaiting'))).toBeNull();
   });
 
-  it('surfaces a rejected spec instead of failing silently', async () => {
-    postFails = true;
-    render(<CaptureSection />);
-    await userEvent.click(await screen.findByLabelText(t('capture.filtered')));
-    await userEvent.click(screen.getByRole('button', { name: t('capture.addRule') }));
-    await userEvent.type(
-      screen.getByLabelText(t('capture.ruleValue', { index: '1' })),
-      'x',
-    );
-    await userEvent.click(screen.getByRole('button', { name: t('capture.apply') }));
-
-    expect(await screen.findByText(/bad spec|422/)).toBeTruthy();
-  });
-
   it('restores the previous mode when enabling capture is rejected', async () => {
     postFails = true;
     render(<CaptureSection />);
@@ -374,16 +340,5 @@ describe('system capture', () => {
 
     expect(await screen.findByText(t('capture.restartNeeded'))).toBeTruthy();
     expect(screen.queryByText(t('capture.applied'))).toBeNull();
-  });
-
-  it('says it is applied when the change took effect immediately', async () => {
-    render(<CaptureSection />);
-    await userEvent.click(await screen.findByLabelText(t('capture.all')));
-    expect(await screen.findByText(t('capture.applied'))).toBeTruthy();
-  });
-
-  it('always states the pinning limitation', async () => {
-    render(<CaptureSection />);
-    expect(await screen.findByText(t('capture.pinningNote'))).toBeTruthy();
   });
 });

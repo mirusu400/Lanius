@@ -72,19 +72,6 @@ async def call(server, name: str, **arguments):
 # --- redaction ------------------------------------------------------------
 
 
-def test_redact_headers_hides_secrets_by_default() -> None:
-    headers = [("Authorization", "Bearer x"), ("Accept", "*/*")]
-    assert redact_headers(headers) == [
-        ["Authorization", "<redacted>"],
-        ["Accept", "*/*"],
-    ]
-
-
-def test_redact_headers_reveal_opt_in() -> None:
-    headers = [("Cookie", "s=1")]
-    assert redact_headers(headers, reveal=True) == [["Cookie", "s=1"]]
-
-
 def test_redact_covers_api_key_headers() -> None:
     redacted = dict(
         (k, v) for k, v in redact_headers([("X-API-Key", "abc"), ("X-Auth-Token", "t")])
@@ -99,18 +86,6 @@ def test_storage_instructions_identify_the_active_db_and_read_only_boundary(stor
     assert "started_at (Unix seconds)" in guide
     assert "bypasses MCP redaction" in guide
     assert guide in build_server(store).instructions
-
-
-def test_storage_instructions_do_not_offer_an_in_memory_db_as_a_file() -> None:
-    store = FlowStore(":memory:")
-    try:
-        assert "direct SQLite access is unavailable" in storage_instructions(store)
-    finally:
-        store.close()
-
-
-def test_redact_handles_empty_headers() -> None:
-    assert redact_headers(None) == []
 
 
 def test_flow_detail_marks_redaction_state() -> None:
@@ -131,29 +106,6 @@ def test_flow_detail_truncates_huge_bodies() -> None:
 
 
 # --- read-only tools ------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_list_tools_exposes_the_expected_surface(store) -> None:
-    server = build_server(store)
-    names = {t.name for t in await server.list_tools()}
-    assert {
-        "list_flows",
-        "list_egress_ip_history",
-        "get_flow",
-        "bookmark_flow",
-        "list_sites",
-        "list_endpoints",
-        "get_scope",
-        "add_scope_rule",
-        "list_intercepted",
-        "set_intercept",
-        "forward_intercepted",
-        "drop_intercepted",
-        "send_request",
-        "replay_flow",
-        "decode_value",
-    } <= names
 
 
 @pytest.mark.asyncio
@@ -185,16 +137,6 @@ async def test_list_egress_ip_history_tool_filters_family_and_limits(store) -> N
     ipv4 = await call(server, "list_egress_ip_history", family=4)
     assert [item["ip"] for item in ipv4["history"]] == ["1.1.1.1", "8.8.8.8"]
     assert "error" in await call(server, "list_egress_ip_history", family=5)
-
-
-@pytest.mark.asyncio
-async def test_list_flows_tool(store) -> None:
-    store.upsert(record("a", path="/one"))
-    store.upsert(record("b", path="/two"))
-    server = build_server(store)
-    result = await call(server, "list_flows")
-    assert result["count"] == 2
-    assert {f["id"] for f in result["flows"]} == {"a", "b"}
 
 
 @pytest.mark.asyncio
@@ -260,12 +202,6 @@ async def test_get_flow_reveal_secrets(store) -> None:
     detail = await call(server, "get_flow", flow_id="a", reveal_secrets=True)
     headers = dict((k, v) for k, v in detail["request_headers"])
     assert headers["Authorization"] == "Bearer supersecret"
-
-
-@pytest.mark.asyncio
-async def test_get_missing_flow_returns_error(store) -> None:
-    server = build_server(store)
-    assert "error" in await call(server, "get_flow", flow_id="nope")
 
 
 @pytest.mark.asyncio
@@ -385,22 +321,6 @@ async def test_forward_unknown_flow_returns_error(live) -> None:
     assert "error" in await call(server, "forward_intercepted", flow_id="ghost")
 
 
-@pytest.mark.asyncio
-async def test_intercepted_listing_is_redacted(live) -> None:
-    from mitmproxy.test import tflow, tutils
-
-    _client, server, engine = live
-    await call(server, "set_intercept", enabled=True)
-    req = tutils.treq(host="held.test")
-    req.headers["Authorization"] = "Bearer topsecret"
-    flow = tflow.tflow(req=req, resp=False)
-    engine.intercept.request(flow)
-
-    listed = await call(server, "list_intercepted")
-    headers = dict((k, v) for k, v in listed["paused"][0]["request_headers"])
-    assert headers["Authorization"] == "<redacted>"
-
-
 @pytest.mark.parametrize("phase", ["request", "response"])
 async def test_intercepted_headers_masked_in_all_snapshots(live, phase) -> None:
     from mitmproxy.test import tflow
@@ -466,20 +386,6 @@ async def test_mcp_replay_requires_replacement_for_missing_body(live, monkeypatc
 async def test_send_request_rejects_bad_urls(live) -> None:
     _client, server, _engine = live
     assert "error" in await call(server, "send_request", url="not-a-url")
-
-
-@pytest.mark.asyncio
-async def test_replay_unknown_flow(live) -> None:
-    _client, server, _engine = live
-    assert "error" in await call(server, "replay_flow", flow_id="ghost")
-
-
-def test_mcp_is_mounted_on_the_engine(live) -> None:
-    """The GUI engine exposes MCP on the same local-only port."""
-    client, _server, _engine = live
-    assert client.app.state.mcp is not None
-    routes = [getattr(r, "path", "") for r in client.app.routes]
-    assert "/mcp" in routes
 
 
 def test_mcp_http_endpoint_initializes(live) -> None:

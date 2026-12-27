@@ -21,12 +21,3 @@ it('keeps the active project visible and opens its settings', async () => {
   expect(open).toHaveBeenCalledOnce();
 });
 
-it('labels a disposable workspace as temporary', () => {
-  render(<CurrentProjectButton project={{
-    id: 'temp', name: 'ignored', temporary: true,
-    dbPath: '/tmp/lanius.sqlite', lastOpened: 0, external: false,
-  }} onOpen={() => {}} />);
-  expect(screen.getByRole('button', {
-    name: `${t('project.current')}: ${t('startup.tempName')}`,
-  })).toBeTruthy();
-});

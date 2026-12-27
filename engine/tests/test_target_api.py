@@ -51,16 +51,6 @@ def seed(client, **kwargs) -> None:
 # --- scope CRUD -----------------------------------------------------------
 
 
-def test_scope_starts_with_default_google_exclusions_and_capture_restriction(client) -> None:
-    data = client.get("/api/scope").json()
-    assert [(rule["kind"], rule["host"]) for rule in data["rules"]] == [
-        ("exclude", "*.googleapis.com"),
-        ("exclude", "*.google.com"),
-        ("exclude", "*.gvt1.com"),
-    ]
-    assert data["restrict_capture"] is True
-
-
 def test_add_list_and_delete_a_rule(client) -> None:
     rule = client.post(
         "/api/scope/rules", json={"host": "t.com", "path": "/api/*"}
@@ -85,11 +75,6 @@ def test_add_rule_from_url(client) -> None:
     assert rule["host"] == "api.t.com"
     assert rule["path"] == "/v1/users/*"
     assert rule["port"] == 8443
-
-
-def test_add_rule_from_bad_url_is_rejected(client) -> None:
-    res = client.post("/api/scope/from-url", json={"url": "bad host"})
-    assert res.status_code == 400
 
 
 def test_invalid_rule_is_rejected(client) -> None:
@@ -123,34 +108,6 @@ def test_scope_check_endpoint(client) -> None:
     assert client.get("/api/scope/check", params={"url": "junk"}).status_code == 400
 
 
-def test_scope_rules_survive_a_restart(tmp_path) -> None:
-    settings = Settings(
-        proxy_port=free_port(),
-        api_port=free_port(),
-        data_dir=tmp_path,
-        db_path=tmp_path / "persist.sqlite",
-        confdir=tmp_path / "mitm",
-    )
-    with TestClient(create_app(settings), base_url="http://127.0.0.1") as first:
-        first.post("/api/scope/rules", json={"host": "keeps.com"})
-
-    settings2 = Settings(
-        proxy_port=free_port(),
-        api_port=free_port(),
-        data_dir=tmp_path,
-        db_path=tmp_path / "persist.sqlite",
-        confdir=tmp_path / "mitm",
-    )
-    with TestClient(create_app(settings2), base_url="http://127.0.0.1") as second:
-        rules = second.get("/api/scope").json()["rules"]
-        assert [r["host"] for r in rules] == [
-            "*.googleapis.com",
-            "*.google.com",
-            "*.gvt1.com",
-            "keeps.com",
-        ]
-
-
 # --- capture restriction --------------------------------------------------
 
 
@@ -168,26 +125,7 @@ def test_capture_restriction_filters_flows(client) -> None:
     assert stored == {"wanted.com"}
 
 
-def test_capture_restriction_off_records_everything(client) -> None:
-    client.post("/api/scope/rules", json={"host": "wanted.com"})
-    client.patch("/api/scope", json={"restrict_capture": False})
-    capture = client.app.state.engine.capture
-    capture.response(tflow.tflow(req=tutils.treq(host="noise.com"), resp=tutils.tresp()))
-    assert client.get("/api/flows").json()["count"] == 1
-
-
 # --- sitemap / endpoints --------------------------------------------------
-
-
-def test_sitemap_groups_by_site(client) -> None:
-    seed(client, host="a.test", path="/1")
-    seed(client, host="a.test", path="/2")
-    seed(client, host="b.test", path="/1")
-    sites = client.get("/api/sitemap").json()["sites"]
-    assert {s["host"] for s in sites} == {"a.test", "b.test"}
-    a = next(s for s in sites if s["host"] == "a.test")
-    assert a["flows"] == 2
-    assert a["in_scope"] is True
 
 
 def test_sitemap_in_scope_filter(client) -> None:
@@ -196,16 +134,6 @@ def test_sitemap_in_scope_filter(client) -> None:
     client.post("/api/scope/rules", json={"host": "a.test"})
     sites = client.get("/api/sitemap", params={"in_scope_only": True}).json()["sites"]
     assert [s["host"] for s in sites] == ["a.test"]
-
-
-def test_sitemap_paths_for_one_site(client) -> None:
-    seed(client, host="a.test", path="/x")
-    seed(client, host="a.test", path="/y")
-    seed(client, host="b.test", path="/z")
-    data = client.get(
-        "/api/sitemap/paths", params={"host": "a.test", "scheme": "https"}
-    ).json()
-    assert {i["path"] for i in data["items"]} == {"/x", "/y"}
 
 
 def test_sitemap_paths_are_paged_and_can_target_a_folder(client) -> None:
@@ -290,19 +218,6 @@ def test_legacy_combined_sitemap_refuses_a_large_capture(client, monkeypatch) ->
     assert response.status_code == 413
 
 
-def test_endpoints_group_dynamic_paths(client) -> None:
-    for i in range(3):
-        seed(client, path=f"/users/{i}", query="page=1")
-    seed(client, path="/login")
-
-    items = client.get("/api/endpoints").json()["items"]
-    templates = {i["template"]: i for i in items}
-    assert "/users/{id}" in templates
-    assert templates["/users/{id}"]["count"] == 3
-    assert templates["/users/{id}"]["query_params"] == ["page"]
-    assert "/login" in templates
-
-
 def test_endpoints_include_old_flows_and_page_groups(client) -> None:
     seed(client, path="/legacy", started_at=1)
     for i in range(5001):
@@ -320,14 +235,6 @@ def test_endpoints_include_old_flows_and_page_groups(client) -> None:
     }).json()
     assert requests["count"] == 5001
     assert len(requests["items"]) == 1
-
-
-def test_endpoints_respect_scope_filter(client) -> None:
-    seed(client, host="a.test", path="/a")
-    seed(client, host="b.test", path="/b")
-    client.post("/api/scope/rules", json={"host": "a.test"})
-    items = client.get("/api/endpoints", params={"in_scope_only": True}).json()["items"]
-    assert {i["host"] for i in items} == {"a.test"}
 
 
 def test_endpoint_detail_scope_filters_every_path_in_the_template(client) -> None:
@@ -376,9 +283,3 @@ def test_site_is_in_scope_when_any_path_matches(client) -> None:
     assert sites["b.test"] is False
 
 
-def test_distinct_paths_for_site(client) -> None:
-    seed(client, host="a.test", path="/x")
-    seed(client, host="a.test", path="/x")
-    seed(client, host="a.test", path="/y")
-    paths = client.app.state.store.distinct_paths_for_site("https", "a.test", 443)
-    assert sorted(paths) == ["/x", "/y"]

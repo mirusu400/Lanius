@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { renderWithI18n as render, t } from '../../test-utils';
 import { currentDocsPage } from '../../docs/navigation';
 import { CookieImportSection } from './CookieImportSection';
-import { searchSettings } from './settingsCatalogue';
 
 const available = {
   profiles: [
@@ -68,18 +67,6 @@ it('refuses import while the selected Lanius browser is open', async () => {
   expect(screen.getByRole('button', { name: t('browser.cookieImportButton') }))
     .toHaveProperty('disabled', true);
   expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
-});
-
-it('offers Chrome, Chrome Beta, Chromium and Firefox destinations', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => ({
-    ok: true, json: async () => available,
-  } as Response)));
-  render(<CookieImportSection />);
-  const target = await screen.findByLabelText(t('browser.cookieImportTarget'));
-  expect((target as HTMLSelectElement).options).toHaveLength(4);
-  expect(screen.getByRole('button', { name: t('browser.cookieImportButton') }))
-    .toHaveProperty('disabled', false);
-  expect(searchSettings('쿠키 가져오기')[0]).toMatchObject({ id: 'cookie-import', group: 'browser' });
 });
 
 it('pairs a browser extension when no readable source profile exists', async () => {

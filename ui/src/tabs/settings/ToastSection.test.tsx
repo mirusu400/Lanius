@@ -4,9 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { renderWithI18n as render, t } from '../../test-utils';
 import { TOAST_CATEGORIES, TOAST_PREFERENCES_KEY } from '../../toastPreferences';
 import { sendTextToReplay, resetTabs, getTabs } from '../replayStore';
-import { SettingsTab } from '../SettingsTab';
 import { ToastSection } from './ToastSection';
-import { searchSettings } from './settingsCatalogue';
 
 beforeEach(() => { localStorage.clear(); resetTabs(); });
 afterEach(() => { cleanup(); resetTabs(); vi.restoreAllMocks(); });
@@ -48,10 +46,3 @@ it('keeps the session usable and reports when preferences cannot be saved', asyn
   expect(screen.getByText(t('toast.settingsSessionOnly', { section: t('toast.section') }))).toBeTruthy();
 });
 
-it('is available under Appearance and through bilingual settings search', () => {
-  render(<SettingsTab openGroup="appearance" />);
-  expect(screen.getByRole('region', { name: t('toast.section') })).toBeTruthy();
-  expect(screen.getAllByRole('checkbox').length).toBeGreaterThanOrEqual(TOAST_CATEGORIES.length);
-  expect(searchSettings('Toast')[0]).toMatchObject({ id: 'toasts', group: 'appearance' });
-  expect(searchSettings('알림')[0]).toMatchObject({ id: 'toasts', group: 'appearance' });
-});

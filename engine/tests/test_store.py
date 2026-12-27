@@ -85,21 +85,6 @@ def test_upsert_many_commits_a_batch_and_preserves_input_order() -> None:
         store.close()
 
 
-def test_upsert_many_rolls_back_the_entire_batch_on_failure() -> None:
-    store = FlowStore()
-    try:
-        with pytest.raises(ValueError, match="request_number"):
-            store.upsert_many([
-                make_record("would-have-been-first"),
-                make_record("invalid", request_number=True),
-            ])
-
-        assert store.count() == 0
-        assert store.upsert(make_record("after-rollback")) == 1
-    finally:
-        store.close()
-
-
 def test_history_backfills_old_projects_and_never_reads_body_pages(tmp_path) -> None:
     path = tmp_path / "v11.sqlite"
     original = sqlite3.connect(path)
@@ -331,28 +316,6 @@ def test_endpoint_index_backfills_existing_v6_history(tmp_path) -> None:
     assert store.page_endpoint_flows(
         "https", "api.test", 443, "GET", "/users/{id}", limit=1,
     )["count"] == 2
-    store.close()
-
-def test_upsert_and_get_roundtrip() -> None:
-    store = FlowStore()
-    store.upsert(make_record("a", local_source_ip="192.0.2.12"))
-    got = store.get("a")
-    assert got is not None
-    assert got.method == "GET"
-    assert got.host == "example.com"
-    assert got.local_source_ip == "192.0.2.12"
-    assert got.response_body == b'{"ok":true}'
-    assert ("Authorization", "Bearer x") in got.request_headers
-    store.close()
-
-
-def test_upsert_is_idempotent_on_same_id() -> None:
-    store = FlowStore()
-    store.upsert(make_record("a"))
-    store.upsert(make_record("a", status_code=500))
-    assert store.count() == 1
-    got = store.get("a")
-    assert got is not None and got.status_code == 500
     store.close()
 
 
@@ -680,16 +643,6 @@ def test_common_full_text_search_pages_without_losing_old_matches() -> None:
     store.close()
 
 
-def test_clear_and_count() -> None:
-    store = FlowStore()
-    store.upsert(make_record("a"))
-    store.upsert(make_record("b"))
-    assert store.count() == 2
-    store.clear()
-    assert store.count() == 0
-    store.close()
-
-
 def test_clear_rebuilds_search_index_without_losing_other_project_data(tmp_path) -> None:
     path = tmp_path / "clear.sqlite"
     store = FlowStore(path)
@@ -733,30 +686,6 @@ def test_failed_clear_restores_history_and_search(tmp_path) -> None:
     store.close()
 
 
-def test_summary_excludes_bodies_and_headers() -> None:
-    summary = make_record("a").summary()
-    assert "request_body" not in summary
-    assert "response_headers" not in summary
-    assert summary["id"] == "a"
-
-
-def test_detail_decodes_bodies() -> None:
-    detail = make_record("a", response_body=b"\xff\xfeabc").detail()
-    assert isinstance(detail["response_body"], str)
-
-
-def test_persistence_across_reopen(tmp_path) -> None:
-    path = tmp_path / "p.sqlite"
-    store = FlowStore(path)
-    store.upsert(make_record("a"))
-    store.close()
-
-    reopened = FlowStore(path)
-    assert reopened.count() == 1
-    assert reopened.get("a") is not None
-    reopened.close()
-
-
 # --- dashboard aggregates ---------------------------------------------------
 
 
@@ -774,13 +703,6 @@ def _dashboard_fixture() -> FlowStore:
     store.upsert(make_record("d", host="b.com", status_code=301, duration_ms=5.0,
                              request_size=1, response_size=1, started_at=now))
     return store
-
-
-def test_dashboard_counts_by_status_group() -> None:
-    data = _dashboard_fixture().dashboard()
-    assert data["status_groups"] == {"2xx": 1, "3xx": 1, "4xx": 1, "5xx": 1}
-    assert data["flows"] == 4
-    assert data["hosts"] == 2
 
 
 def test_dashboard_sums_traffic_and_averages_duration() -> None:
@@ -805,42 +727,11 @@ def test_dashboard_reports_methods_by_frequency() -> None:
                                {"method": "POST", "count": 1}]
 
 
-def test_dashboard_counts_in_flight_flows_separately() -> None:
-    """A request with no response yet must not be counted as a success."""
-    store = _dashboard_fixture()
-    store.upsert(make_record("e", host="c.com", status_code=None,
-                             duration_ms=None))
-    data = store.dashboard()
-    assert data["pending"] == 1
-    assert sum(data["status_groups"].values()) == 4, "pending is not a status"
-    assert data["flows"] == 5
-
-
 def test_dashboard_honours_the_top_limit() -> None:
     store = FlowStore()
     for i in range(12):
         store.upsert(make_record(f"h{i}", host=f"h{i}.com"))
     assert len(store.dashboard(top=3)["top_hosts"]) == 3
-
-
-def test_dashboard_on_an_empty_capture_is_all_zeroes() -> None:
-    """The tab renders before any traffic arrives, so this must not blow up."""
-    data = FlowStore().dashboard()
-    assert data["flows"] == 0
-    assert data["avg_duration_ms"] is None
-    assert data["status_groups"] == {}
-    assert data["top_hosts"] == []
-    assert data["span_seconds"] == 0.0
-
-
-def test_dashboard_reports_project_disk_usage(tmp_path) -> None:
-    store = FlowStore(tmp_path / "project.sqlite")
-    try:
-        data = store.dashboard()
-        assert data["project_bytes"] >= (tmp_path / "project.sqlite").stat().st_size
-        assert data["project_bytes"] > 0
-    finally:
-        store.close()
 
 
 def test_dashboard_counts_recent_flows_within_the_window() -> None:

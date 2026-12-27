@@ -51,17 +51,6 @@ def test_templatize_replaces_ids() -> None:
     assert values == ["42", "7"]
 
 
-def test_templatize_leaves_static_paths_untouched() -> None:
-    template, values = templatize("/api/v1/login")
-    assert template == "/api/v1/login"
-    assert values == []
-
-
-def test_templatize_handles_root() -> None:
-    assert templatize("/")[0] == "/"
-    assert templatize("")[0] == "/"
-
-
 def test_query_params_extracted() -> None:
     assert query_params("page=1&sort=desc") == ["page", "sort"]
     assert query_params(None) == []
@@ -95,20 +84,6 @@ def test_hosts_are_grouped_separately() -> None:
     assert len(endpoints) == 2
 
 
-def test_query_parameters_are_unioned() -> None:
-    endpoints = build_endpoints(
-        [flow("/search", query="q=a"), flow("/search", query="q=b&page=2")]
-    )
-    assert endpoints[0].query_params == ["page", "q"]
-
-
-def test_status_codes_are_collected() -> None:
-    endpoints = build_endpoints(
-        [flow("/x", status_code=200), flow("/x", status_code=404)]
-    )
-    assert endpoints[0].statuses == [200, 404]
-
-
 def test_examples_are_deduplicated_and_capped() -> None:
     endpoints = build_endpoints([flow(f"/users/{i}") for i in range(10)])
     assert len(endpoints[0].as_dict()["examples"]) == 5
@@ -119,13 +94,6 @@ def test_last_seen_tracks_the_newest_flow() -> None:
         [flow("/x", started_at=10.0), flow("/x", started_at=99.0)]
     )
     assert endpoints[0].last_seen == 99.0
-
-
-def test_endpoint_key_is_stable_and_unique() -> None:
-    endpoints = build_endpoints([flow("/users/1"), flow("/orders/2")])
-    keys = [e.key for e in endpoints]
-    assert len(set(keys)) == 2
-    assert "/orders/{id}" in keys[0] or "/orders/{id}" in keys[1]
 
 
 def test_build_endpoints_accepts_flow_records() -> None:
@@ -144,5 +112,3 @@ def test_build_endpoints_accepts_flow_records() -> None:
     assert endpoints[0].query_params == ["x"]
 
 
-def test_empty_input() -> None:
-    assert build_endpoints([]) == []

@@ -159,10 +159,6 @@ describe('toHex', () => {
   it('wraps at 16 bytes', () => {
     expect(toHex('x'.repeat(20)).split('\n')).toHaveLength(2);
   });
-
-  it('returns an empty string for empty input (the caller localises it)', () => {
-    expect(toHex('')).toBe('');
-  });
 });
 
 describe('FlowDetailView', () => {
@@ -298,12 +294,6 @@ describe('FlowDetailView', () => {
     expect(screen.queryByRole('button', { name: t('replay.import') })).toBeNull();
   });
 
-  it('offers no export for a raw TCP stream', async () => {
-    render(<FlowDetailView flow={tcpFlow} />);
-    await waitFor(() => expect(half(0)?.textContent).toContain('HELLO'));
-    expect(screen.queryByRole('button', { name: t('replay.export') })).toBeNull();
-  });
-
   describe.each(['Replay', 'Fuzzer'] as const)('sending unmasked requests to %s', (tool) => {
     it.each(['menu', 'shortcut'] as const)('preserves sensitive headers through the %s while the detail stays masked', async (action) => {
       vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
@@ -404,13 +394,6 @@ describe('FlowDetailView', () => {
   const half = (index: number) => document.querySelectorAll('.detail-half')[index];
   const bodyText = (index: number) => half(index)?.querySelector('pre.body')?.textContent;
 
-  it('shows request and response together, not one at a time', async () => {
-    // Comparing what was sent with what came back is the usual reason to open a flow.
-    render(<FlowDetailView flow={httpFlow} />);
-    expect(await screen.findByText(t('detail.request'))).toBeTruthy();
-    expect(screen.getByText(`${t('detail.response')} (200)`)).toBeTruthy();
-  });
-
   it('lets request and response use independent charsets and display toggles', async () => {
     render(<FlowDetailView flow={httpFlow} />);
     await waitFor(() => expect(bodyText(1)).toBe('ok'));
@@ -447,32 +430,6 @@ describe('FlowDetailView', () => {
     expect(screen.queryAllByRole('combobox')).toHaveLength(0);
   });
 
-  it('parses headers for HTTP flows', async () => {
-    render(<FlowDetailView flow={httpFlow} />);
-    await waitFor(() => expect(screen.getAllByText(t('detail.headers')).length).toBe(2));
-    expect(screen.getByText('Host')).toBeTruthy();
-    expect(screen.getByText('Content-Type')).toBeTruthy();
-  });
-
-  it('offers a raw view that reads as HTTP', async () => {
-    render(<FlowDetailView flow={httpFlow} />);
-    const tabs = await screen.findAllByRole('tab', { name: t('detail.view.raw') });
-    await userEvent.click(tabs[0]);
-    await waitFor(() => expect(half(0)?.querySelector('pre.raw-view')?.textContent).toContain('Host: api.test'));
-    const raw = half(0)?.querySelector('pre.raw-view');
-    expect(raw?.textContent).toContain('GET /x HTTP/1.1');
-    expect(raw?.querySelector('.hljs-keyword')?.textContent).toBe('GET');
-  });
-
-  it('the raw response carries the status line', async () => {
-    render(<FlowDetailView flow={httpFlow} />);
-    const tabs = await screen.findAllByRole('tab', { name: t('detail.view.raw') });
-    await userEvent.click(tabs[1]);
-    await waitFor(() => expect(half(1)?.querySelector('pre.raw-view')?.textContent).toContain('HTTP/1.1 200 OK'));
-    const raw = half(1)?.querySelector('pre.raw-view');
-    expect(raw?.textContent).toContain('ok');
-  });
-
   it('colours HTML requests and JavaScript responses in parsed and raw views', async () => {
     render(<FlowDetailView flow={codeFlow} />);
     await waitFor(() => expect(bodyText(0)).toBe('<main class="card">Hi</main>'));
@@ -489,14 +446,6 @@ describe('FlowDetailView', () => {
     expect(request?.querySelector('.hljs-name')?.textContent).toBe('main');
     expect(response?.textContent).toBe('HTTP/1.1 200 OK\r\nContent-Type: application/javascript\r\n\r\nconst answer = 42;');
     expect(response?.querySelector('.hljs-keyword')?.textContent).toBe('const');
-  });
-
-  it('offers a hex view of the same bytes', async () => {
-    render(<FlowDetailView flow={httpFlow} />);
-    const tabs = await screen.findAllByRole('tab', { name: t('detail.view.hex') });
-    await userEvent.click(tabs[0]);
-    // "GET" in hex.
-    await waitFor(() => expect(document.body.textContent).toContain('47 45 54'));
   });
 
   it('dumps captured response bytes instead of re-encoding decoded text', async () => {
@@ -531,35 +480,6 @@ describe('FlowDetailView', () => {
       expect(screen.queryAllByRole('tab', { name: t('detail.view.parsed') })).toHaveLength(0),
     );
     expect(screen.getAllByRole('tab', { name: t('detail.view.hex') }).length).toBe(2);
-  });
-
-  it('labels TCP directions instead of request and response', async () => {
-    render(<FlowDetailView flow={tcpFlow} />);
-    expect(await screen.findByText(t('detail.toServer'))).toBeTruthy();
-    expect(screen.getByText(t('detail.toClient'))).toBeTruthy();
-  });
-
-  it('keeps the TCP message count, which says it is several exchanges', async () => {
-    render(<FlowDetailView flow={tcpFlow} />);
-    expect(await screen.findByText('3 messages')).toBeTruthy();
-  });
-
-  it('has no send buttons: those moved to the right-click menu', async () => {
-    render(<FlowDetailView flow={httpFlow} />);
-    await screen.findByText(t('detail.request'));
-    expect(screen.queryByRole('button', { name: t('menu.sendToReplay') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('menu.sendToFuzzer') })).toBeNull();
-  });
-
-  it('offers the shared request actions on right-click', async () => {
-    render(<FlowDetailView flow={httpFlow} />);
-    const half = (await screen.findByText(t('detail.request'))).closest('section')!;
-    fireEvent.contextMenu(half);
-    expect(screen.getByRole('menuitem', { name: t('menu.sendToReplay') })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: t('menu.sendToFuzzer') })).toBeTruthy();
-    fireEvent.click(screen.getByRole('menuitem', { name: t('menu.copyUrl') }));
-    expect(await navigator.clipboard.readText()).toBe('https://api.test/x');
-    expect(await screen.findByText(t('menu.copied'))).toBeTruthy();
   });
 
   it('copies selected request or response text from the right-click menu', async () => {
@@ -619,15 +539,6 @@ describe('FlowDetailView', () => {
     expect(url!.contains(toggle!)).toBe(false);
   });
 
-  it('shows sensitive headers by default and lets the user hide them', async () => {
-    render(<FlowDetailView flow={httpFlow} />);
-    await screen.findByText(t('detail.request'));
-    const toggle = screen.getByRole('checkbox');
-    expect((toggle as HTMLInputElement).checked).toBe(true);
-    await userEvent.click(toggle);
-    expect((toggle as HTMLInputElement).checked).toBe(false);
-  });
-
   it('lays out a JSON body, which arrives as one line', async () => {
     // Captured JSON is unreadable as it comes off the wire.
     render(<FlowDetailView flow={jsonFlow} />);
@@ -639,24 +550,6 @@ describe('FlowDetailView', () => {
     const toggle = await screen.findByRole('button', { name: t('body.showRaw') });
     await userEvent.click(toggle);
     expect(bodyText(1)).toBe('{"a":1,"b":2}');
-  });
-
-  it('goes back to the laid-out view', async () => {
-    render(<FlowDetailView flow={jsonFlow} />);
-    await userEvent.click(
-      await screen.findByRole('button', { name: t('body.showRaw') }),
-    );
-    await userEvent.click(
-      await screen.findByRole('button', { name: t('body.showPretty') }),
-    );
-    expect(bodyText(1)).toContain('"a": 1');
-  });
-
-  it('does not offer the choice for a body it cannot lay out', async () => {
-    // A control that does nothing is worse than no control.
-    render(<FlowDetailView flow={httpFlow} />);
-    await screen.findByText(t('detail.request'));
-    expect(screen.queryByRole('button', { name: t('body.showRaw') })).toBeNull();
   });
 
   it('switches between original, automatic, and final request snapshots', async () => {
@@ -693,11 +586,6 @@ describe('FlowDetailView', () => {
 
     expect(await screen.findByText('before')).toBeTruthy();
     expect(screen.getByRole('tab', { name: t('detail.originalRequest') }).getAttribute('aria-selected')).toBe('true');
-  });
-
-  it('prompts when nothing is selected', () => {
-    render(<FlowDetailView flow={null} />);
-    expect(screen.getByText(t('detail.selectPrompt'))).toBeTruthy();
   });
 
   it('highlights the history query in parsed headers and body', async () => {

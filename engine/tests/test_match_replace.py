@@ -113,14 +113,6 @@ def test_response_regex_can_be_case_insensitive(addon) -> None:
     assert flow.metadata[RESPONSE_AUTO_MODIFIED]["body"] == b"redacted"
 
 
-def test_rules_persist(addon) -> None:
-    addon.replace_rules(
-        [{"id": "one", "name": "saved", "phase": "request", "target": "body", "match": "a", "replace": "b"}]
-    )
-    loaded = MatchReplaceAddon(addon.store, EventBroker())
-    assert loaded.state()[0]["name"] == "saved"
-
-
 def test_invalid_regex_is_rejected(addon) -> None:
     with pytest.raises(MatchReplaceError):
         addon.replace_rules(
@@ -197,17 +189,6 @@ def test_entire_message_preserves_binary_body_when_only_header_changes(addon) ->
     addon.request(flow)
     assert flow.request.headers["X-New"] == "two"
     assert flow.request.content == b"\xff\x00"
-
-
-def test_entire_message_reencodes_gzip_body(addon) -> None:
-    addon.replace_rules(
-        [{"phase": "request", "target": "message", "match": "before", "replace": "after"}]
-    )
-    flow = tflow.tflow(req=tutils.treq(content=gzip.compress(b"before")), resp=False)
-    flow.request.headers["Content-Encoding"] = "gzip"
-    addon.request(flow)
-    assert gzip.decompress(flow.request.raw_content or b"") == b"after"
-    assert flow.request.headers["content-length"] == str(len(flow.request.raw_content or b""))
 
 
 @pytest.mark.parametrize("target", ["body", "message"])

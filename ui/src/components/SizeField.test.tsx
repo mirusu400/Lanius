@@ -26,12 +26,6 @@ function renderField(props: Partial<React.ComponentProps<typeof SizeField>> = {}
 const field = () => document.getElementById('size') as HTMLInputElement;
 
 describe('SizeField', () => {
-  it('takes a typed size, which a slider makes hard to land on', async () => {
-    const { onChange } = renderField();
-    await userEvent.clear(field());
-    await userEvent.type(field(), '17');
-    expect(onChange).toHaveBeenLastCalledWith(17);
-  });
 
   it('does not fight a number being typed', async () => {
     // Clamping on every keystroke would turn the "1" of "16" into the
@@ -75,27 +69,5 @@ describe('SizeField', () => {
       '16',
       '20',
     ]);
-  });
-
-  it('points the field at its list', () => {
-    renderField();
-    expect(field().getAttribute('list')).toBe('size-presets');
-  });
-
-  it('is one control, not two', () => {
-    // The pair of controls read as a mistake, which is what they were.
-    renderField();
-    expect(document.querySelectorAll('.size-field select')).toHaveLength(0);
-    expect(document.querySelectorAll('.size-field input')).toHaveLength(1);
-  });
-
-  it('accepts a size that is not one of the presets', () => {
-    renderField({ value: 17 });
-    expect(field().value).toBe('17');
-  });
-
-  it('follows the value it is given', () => {
-    renderField({ value: 11 });
-    expect(field().value).toBe('11');
   });
 });

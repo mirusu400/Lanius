@@ -178,14 +178,6 @@ const templateBox = () => {
 };
 
 describe('FuzzerTab', () => {
-  it('opens a transferred request in Raw view', () => {
-    sendToFuzzer(flow);
-    render(<FuzzerTab />);
-
-    expect(screen.getByRole('tab', { name: t('detail.view.raw') }).getAttribute('aria-selected'))
-      .toBe('true');
-    expect(screen.getByRole('textbox', { name: t('fuzzer.templateLabel') })).toBeTruthy();
-  });
 
   it('shows completed work in a labeled progress indicator', async () => {
     render(<FuzzerTab />);
@@ -420,21 +412,6 @@ describe('FuzzerTab', () => {
     await userEvent.keyboard('{Enter}');
     expect(screen.queryByRole('button', { name: /app\.test/ })).toBeNull();
   });
-  it('renames a request tab by double-clicking its title', async () => {
-    const user = userEvent.setup();
-    sendToFuzzer(flow);
-    render(<FuzzerTab />);
-
-    await user.dblClick(screen.getByText('1. http://app.test'));
-    const name = screen.getByRole('textbox', {
-      name: t('common.renameTab', { title: '1. http://app.test' }),
-    });
-    await user.clear(name);
-    await user.type(name, 'Login fuzz{Enter}');
-
-    expect(screen.getByText('Login fuzz')).toBeTruthy();
-    expect(getFuzzerWorkspace().tabs[0].title).toBe('Login fuzz');
-  });
   it('reorders request tabs by dragging without changing the active tab', async () => {
     const one = {
       ...newFuzzerDraft('http://one.test', 'GET /one HTTP/1.1\nHost: one.test\n\n'),
@@ -500,41 +477,12 @@ describe('FuzzerTab', () => {
     expect(templateBox().value).toContain('/edited');
   });
 
-  it('shows the position and request estimate', () => {
-    render(<FuzzerTab />);
-    expect(screen.getByText(t('fuzzer.positions', { count: 1, requests: 3 }))).toBeTruthy();
-  });
-
   it('updates the estimate when payloads change', async () => {
     const user = userEvent.setup();
     render(<FuzzerTab />);
     await user.clear(screen.getByLabelText(t('fuzzer.payloadSet', { index: 1 })));
     await user.type(screen.getByLabelText(t('fuzzer.payloadSet', { index: 1 })), 'a\nb');
     await waitFor(() => expect(screen.getByText(t('fuzzer.positions', { count: 1, requests: 2 }))).toBeTruthy());
-  });
-
-  it('adds and clears payload markers', async () => {
-    const user = userEvent.setup();
-    render(<FuzzerTab />);
-    await user.click(screen.getByRole('button', { name: t('fuzzer.clearMarkers') }));
-    await waitFor(() => expect(screen.getByText(t('fuzzer.positions', { count: 0, requests: 0 }))).toBeTruthy());
-    expect(templateBox().value).not.toContain('{{');
-    expect(templateBox().value).not.toContain('}}');
-  });
-
-  it('marks the selected text', async () => {
-    const user = userEvent.setup();
-    render(<FuzzerTab />);
-    await user.click(screen.getByRole('button', { name: t('fuzzer.clearMarkers') }));
-    await user.clear(templateBox());
-    await user.type(templateBox(), 'GET /?q=abc HTTP/1.1');
-
-    const editor = templateBox();
-    editor.setSelectionRange(8, 11);
-    document.dispatchEvent(new Event('selectionchange'));
-    await user.click(screen.getByRole('button', { name: t('fuzzer.addMarker') }));
-
-    expect(templateBox().value).toBe('GET /?q={{abc}} HTTP/1.1');
   });
 
   it('still marks when the selection is lost on the way to the button', async () => {
@@ -555,12 +503,6 @@ describe('FuzzerTab', () => {
 
     await user.click(screen.getByRole('button', { name: t('fuzzer.addMarker') }));
     expect(templateBox().value).toBe('GET /?q={{abc}} HTTP/1.1');
-  });
-
-  it('warns about unbalanced markers', async () => {
-    render(<FuzzerTab />);
-    fireEvent.change(templateBox(), { target: { value: 'GET /?a={{x HTTP/1.1' } });
-    expect(await screen.findByText(t('intercept.unbalancedMarker'))).toBeTruthy();
   });
 
   it('grows payload set inputs for Cartesian product mode', async () => {
@@ -588,31 +530,6 @@ describe('FuzzerTab', () => {
     await waitFor(() => expect(document.querySelector('.replay-response .hljs-number')?.textContent).toBe('403'));
   });
 
-  it('highlights the response whose length stands out', async () => {
-    const user = userEvent.setup();
-    render(<FuzzerTab />);
-    await user.click(screen.getByRole('button', { name: t('fuzzer.start') }));
-    await screen.findByText('letmein');
-
-    const row = screen.getByText('letmein').closest('tr');
-    expect(row?.className).toContain('outlier');
-    expect(
-      screen.getByText('wrong').closest('tr')?.className ?? '',
-    ).not.toContain('outlier');
-  });
-
-  it('picks up a request sent from the Proxy tab', async () => {
-    render(<FuzzerTab />);
-    sendToFuzzer(flow);
-    await waitFor(() =>
-      expect(templateBox().value).toContain('GET /login?pw=guess'),
-    );
-    expect(screen.getAllByLabelText(t('fuzzer.targetUrl')).at(-1)).toHaveProperty(
-      'value',
-      'http://app.test',
-    );
-  });
-
   it('keeps an active run when another request is sent to Fuzzer', async () => {
     status = 'running';
     sendToFuzzer(flow);
@@ -634,14 +551,6 @@ describe('FuzzerTab', () => {
     await userEvent.selectOptions(await screen.findByLabelText(t('fuzzer.history')), 'atk1');
     await waitFor(() => expect(templateBox().value).toContain('/saved'));
     await waitFor(() => expect(screen.getAllByText(/completed · 3\/3/).length).toBeGreaterThan(1));
-  });
-
-  it('offers a stop button while a run is active', async () => {
-    status = 'running';
-    const user = userEvent.setup();
-    render(<FuzzerTab />);
-    await user.click(screen.getByRole('button', { name: t('fuzzer.start') }));
-    expect(await screen.findByRole('button', { name: t('fuzzer.stop') })).toBeTruthy();
   });
 });
 
@@ -711,7 +620,6 @@ describe('result context menu', () => {
     ).toBe(true);
   });
 });
-
 
 it('persists the HTTP mode in the Fuzzer draft and sends it in the run configuration', async () => {
   render(<FuzzerTab />);

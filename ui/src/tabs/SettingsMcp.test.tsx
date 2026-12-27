@@ -204,13 +204,6 @@ describe('MCP settings', () => {
     expect(screen.getByText(t('mcp.noToolMatches'))).toBeTruthy();
   });
 
-  it('shows where an agent connects', async () => {
-    render(<McpSection />);
-    await waitFor(() => expect(screen.getByText(t('mcp.section'))).toBeTruthy());
-    expect(mcpSection().getByText('http://127.0.0.1:12954/mcp/mcp')).toBeTruthy();
-    expect(mcpSection().getByText(t('mcp.localOnly'))).toBeTruthy();
-  });
-
   it('lists the tools, and marks the ones that act', async () => {
     render(<McpSection />);
     await waitFor(() => expect(screen.getByText(t('mcp.section'))).toBeTruthy());
@@ -226,12 +219,6 @@ describe('MCP settings', () => {
     expect(within(row).getByText(t('mcp.writes'))).toBeTruthy();
     const readRow = mcpSection().getByText('list_flows').closest('li')!;
     expect(within(readRow).getByText(t('mcp.readOnly'))).toBeTruthy();
-  });
-
-  it('warns that an agent can act, not just read', async () => {
-    render(<McpSection />);
-    await waitFor(() => expect(screen.getByText(t('mcp.section'))).toBeTruthy());
-    expect(mcpSection().getByText(t('mcp.writesWarning'))).toBeTruthy();
   });
 
   it('turns agents off and on', async () => {

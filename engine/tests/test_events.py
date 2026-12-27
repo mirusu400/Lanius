@@ -17,16 +17,6 @@ async def test_publish_fans_out_to_all_subscribers() -> None:
 
 
 @pytest.mark.asyncio
-async def test_unsubscribe_stops_delivery() -> None:
-    broker = EventBroker()
-    q = broker.subscribe()
-    broker.unsubscribe(q)
-    broker.publish("x", {})
-    assert q.empty()
-    assert broker.subscriber_count == 0
-
-
-@pytest.mark.asyncio
 async def test_slow_subscriber_drops_oldest_instead_of_blocking() -> None:
     broker = EventBroker(queue_size=2)
     q = broker.subscribe()

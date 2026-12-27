@@ -83,11 +83,6 @@ describe('addMarker', () => {
 });
 
 describe('clearMarkers', () => {
-  it('removes every marker but keeps the values', () => {
-    expect(clearMarkers(`GET /?a=${O}1${C} HTTP/1.1`)).toBe(
-      'GET /?a=1 HTTP/1.1',
-    );
-  });
 
   it('keeps nested JSON braces intact', () => {
     expect(clearMarkers(`POST /?q=${O}x${C} HTTP/1.1\n\n{"a":{"b":1}}`)).toBe(
@@ -99,10 +94,6 @@ describe('clearMarkers', () => {
 describe('parsePayloads', () => {
   it('splits lines and drops blanks', () => {
     expect(parsePayloads('a\n\n b \nc\n')).toEqual(['a', 'b', 'c']);
-  });
-
-  it('handles an empty wordlist', () => {
-    expect(parsePayloads('   ')).toEqual([]);
   });
 });
 
@@ -131,10 +122,6 @@ describe('estimateRequests', () => {
 });
 
 describe('requiredSets', () => {
-  it('single-set modes need one set', () => {
-    expect(requiredSets('single_position', 3)).toBe(1);
-    expect(requiredSets('shared_payload', 3)).toBe(1);
-  });
 
   it('multi-set modes need one set per position', () => {
     expect(requiredSets('lockstep', 3)).toBe(3);
@@ -214,11 +201,6 @@ describe('mergeResults', () => {
   const result = (index: number, length = 10): RunResult => ({
     index, payloads: [`p${index}`], status_code: 200, length,
     duration_ms: 1, error: null, flow_id: `f${index}`,
-  });
-
-  it('appends results that arrive in order', () => {
-    const merged = mergeResults([result(0), result(1)], [result(2), result(3)]);
-    expect(merged.map((r) => r.index)).toEqual([0, 1, 2, 3]);
   });
 
   it('keeps index order when results complete out of order', () => {

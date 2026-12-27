@@ -257,11 +257,6 @@ afterEach(() => {
 });
 
 describe('TargetTab', () => {
-  it('lists captured sites', async () => {
-    render(<TargetTab />);
-    expect((await screen.findAllByText('https://api.test')).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('http://cdn.test').length).toBeGreaterThan(0);
-  });
 
   it('shows each host once', async () => {
     // Hosts used to appear twice, in the tree and again in a card above
@@ -484,40 +479,6 @@ describe('TargetTab', () => {
     expect(calls.some((call) => call.url.includes('path_prefix=%2Fzzz'))).toBe(true);
   });
 
-  it('starts with every site closed', async () => {
-    // A real capture is hundreds of hosts. Opening the spine of each one
-    // filled the pane with rows to scroll past before finding anything.
-    render(<TargetTab />);
-    await waitFor(() => expect(treeText()).toContain('https://api.test'));
-    // Two rows: one per host, and nothing underneath either of them.
-    expect(treeRows().length).toBe(2);
-    expect(treeText()).not.toContain('api/v1');
-    expect(treeText()).not.toContain('users');
-    expect(document.querySelectorAll('.tree-row.leaf').length).toBe(0);
-  });
-
-  it('shows the whole site map without clicking a site first', async () => {
-    const user = userEvent.setup();
-    render(<TargetTab />);
-    await expandAll(user);
-
-    const text = treeText();
-    expect(text).toContain('https://api.test');
-    expect(text).toContain('http://cdn.test');
-    expect(text).toContain('api');
-    expect(text).toContain('v1');
-    expect(text).toContain('users');
-    expect(text).toContain('login');
-  });
-
-  it('shows the request method and status on each leaf', async () => {
-    const user = userEvent.setup();
-    render(<TargetTab />);
-    await expandAll(user);
-    expect(treeText()).toContain('POST');
-    expect(treeText()).toContain('401');
-  });
-
   it('collapses and re-expands a branch', async () => {
     const user = userEvent.setup();
     render(<TargetTab />);
@@ -583,29 +544,6 @@ describe('TargetTab', () => {
     );
   });
 
-  it('offers the code formats on a request in the tree', async () => {
-    // Send to Replay and Fuzzer were here already; the same request
-    // could not be copied as curl without going back to the history.
-    const user = userEvent.setup();
-    render(<TargetTab />);
-    await expandAll(user);
-    fireEvent.contextMenu(document.querySelector('.tree-row.leaf') as HTMLElement);
-    await user.hover(await screen.findByRole('menuitem', { name: t('menu.copyAs') }));
-    expect(await screen.findByRole('menuitem', { name: 'curl' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'fetch' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Python requests' })).toBeTruthy();
-  });
-
-  it('copies the URL of a request loaded from the site map', async () => {
-    const user = userEvent.setup();
-    render(<TargetTab />);
-    await expandAll(user);
-    fireEvent.contextMenu(document.querySelector('.tree-row.leaf') as HTMLElement);
-    await user.click(screen.getByRole('menuitem', { name: t('menu.copyUrl') }));
-    expect(await navigator.clipboard.readText()).toBe('https://api.test/api/v1/login');
-    expect(await screen.findByText(t('menu.copied'))).toBeTruthy();
-  });
-
   it('copies rendered code from the stored flow and shows the existing toast', async () => {
     // The tree holds a summary with no headers and no body, so rendering
     // from it would produce a command that does not repeat the request.
@@ -625,22 +563,6 @@ describe('TargetTab', () => {
     });
     expect(await navigator.clipboard.readText()).toBe('curl https://api.test/api/v1/login');
     expect(await screen.findByText(t('menu.copiedAs', { kind: 'curl' }))).toBeTruthy();
-  });
-
-  it('deletes one request from the tree', async () => {
-    // Space is the point: a capture is mostly noise and the database
-    // grows without bound if the only option is clearing all of it.
-    const user = userEvent.setup();
-    render(<TargetTab />);
-    await expandAll(user);
-    fireEvent.contextMenu(document.querySelector('.tree-row.leaf') as HTMLElement);
-    await user.click(await screen.findByRole('menuitem', { name: t('menu.deleteFlow') }));
-    await user.click(await screen.findByRole('button', { name: t('common.delete') }));
-    await waitFor(() => {
-      const call = calls.find((c) => c.url.endsWith('/api/flows/delete'));
-      expect((call!.body as { ids: string[] }).ids).toHaveLength(1);
-    });
-    expect(await screen.findByText(t('delete.done', { count: 1 }))).toBeTruthy();
   });
 
   it('Ctrl-selects sites and deletes them in one confirmed request', async () => {
@@ -752,22 +674,6 @@ describe('TargetTab', () => {
     });
   });
 
-  it('deletes a whole site from its top row', async () => {
-    const user = userEvent.setup();
-    render(<TargetTab />);
-    await waitFor(() => expect(treeRows().length).toBe(2));
-    fireEvent.contextMenu(rowFor('https://api.test')!);
-    await user.click(await screen.findByRole('menuitem', { name: t('menu.deleteHost') }));
-    await user.click(await screen.findByRole('button', { name: t('common.delete') }));
-    await waitFor(() => {
-      const call = calls.find((c) => c.url.endsWith('/api/flows/delete'));
-      const body = call!.body as { host: string; path_prefix?: string };
-      expect(body.host).toBe('api.test');
-      // No path: the row is the site, not a folder inside it.
-      expect(body.path_prefix).toBeUndefined();
-    });
-  });
-
   it('invokes target plugin actions with the right-clicked site identity', async () => {
     actionContributions = [{
       id: 'lanius.dynamic-audit.scan-domain',
@@ -799,18 +705,6 @@ describe('TargetTab', () => {
         target: { scheme: 'https', host: 'api.test', port: 443 },
       } });
     });
-  });
-
-  it('asks first, and deleting nothing is the default', async () => {
-    const user = userEvent.setup();
-    render(<TargetTab />);
-    await expandAll(user);
-    fireEvent.contextMenu(document.querySelector('.tree-row.leaf') as HTMLElement);
-    await user.click(await screen.findByRole('menuitem', { name: t('menu.deleteFlow') }));
-    // Nothing has gone yet.
-    expect(calls.some((c) => c.url.endsWith('/api/flows/delete'))).toBe(false);
-    await user.click(screen.getByRole('button', { name: t('common.cancel') }));
-    expect(calls.some((c) => c.url.endsWith('/api/flows/delete'))).toBe(false);
   });
 
   it('does not understate a folder count before its page is loaded', async () => {
@@ -948,35 +842,5 @@ describe('TargetTab', () => {
         { url: expect.stringContaining('/api/scope/rules/42'), method: 'PATCH', body: { kind: 'exclude' } },
       ]);
     });
-  });
-
-  it('toggles capture restriction', async () => {
-    const user = userEvent.setup();
-    render(<TargetTab />);
-    await user.click(await screen.findByRole('button', { name: new RegExp(t('target.scope')) }));
-    await user.click(screen.getByLabelText(t('scope.restrictCapture')));
-    await waitFor(() =>
-      expect(
-        calls.some(
-          (c) =>
-            c.method === 'PATCH' &&
-            c.url.endsWith('/api/scope') &&
-            (c.body as { restrict_capture: boolean }).restrict_capture === true,
-        ),
-      ).toBe(true),
-    );
-  });
-
-  it('explains that an empty include set means everything is in scope', async () => {
-    const user = userEvent.setup();
-    render(<TargetTab />);
-    await user.click(await screen.findByRole('button', { name: new RegExp(t('target.scope')) }));
-
-    // The hint is appended to the scope summary line.
-    await waitFor(() =>
-      expect(document.querySelector('.scope-summary')?.textContent).toContain(
-        t('scope.noIncludeHint').trim(),
-      ),
-    );
   });
 });

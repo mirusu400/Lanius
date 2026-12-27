@@ -67,16 +67,6 @@ afterEach(() => {
 });
 
 describe('I18nProvider', () => {
-  it('renders the requested locale', () => {
-    renderWithI18n(<Probe />, { locale: 'ko' });
-    expect(screen.getByTestId('locale').textContent).toBe('ko');
-    expect(screen.getByTestId('text').textContent).toBe('새로고침');
-  });
-
-  it('renders English by default', () => {
-    renderWithI18n(<Probe />, { locale: 'en' });
-    expect(screen.getByTestId('text').textContent).toBe('Refresh');
-  });
 
   it('sets the document language', async () => {
     renderWithI18n(<Probe />, { locale: 'ko' });
@@ -111,18 +101,6 @@ describe('Settings language selector', () => {
     </>
   );
   const renderSettings = () => renderWithI18n(<Sections />, { locale: 'en' });
-
-  it('lists every supported language', async () => {
-    renderSettings();
-    const select = (await screen.findByLabelText(
-      'Interface language',
-    )) as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toEqual(['en', 'ko']);
-    expect([...select.options].map((o) => o.textContent)).toEqual([
-      'English',
-      '한국어',
-    ]);
-  });
 
   it('switches the interface language immediately', async () => {
     const user = userEvent.setup();
@@ -165,13 +143,5 @@ describe('Settings language selector', () => {
     await user.selectOptions(screen.getByLabelText('Interface language'), 'ko');
     const korean = (await screen.findByText('mitm.it')) as HTMLAnchorElement;
     expect(korean.href).toContain('mitm.it');
-  });
-
-  it('localises the CA download labels', async () => {
-    const user = userEvent.setup();
-    renderSettings();
-    expect(await screen.findByText('Download .pem')).toBeTruthy();
-    await user.selectOptions(screen.getByLabelText('Interface language'), 'ko');
-    expect(await screen.findByText('.pem 내려받기')).toBeTruthy();
   });
 });

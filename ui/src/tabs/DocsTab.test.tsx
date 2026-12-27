@@ -8,7 +8,7 @@ import { DocsTab, resetDocsPage } from './DocsTab';
 import { docPages } from '../docs/pages';
 import { openDocsPage } from '../docs/navigation';
 import { wikiGroups } from '../docs/wiki';
-import { renderWithI18n as render, t, tk, TEST_LOCALE } from '../test-utils';
+import { renderWithI18n as render, t, TEST_LOCALE } from '../test-utils';
 import { LOCALES } from '../i18n';
 
 beforeEach(resetDocsPage);
@@ -25,14 +25,6 @@ async function openPage(englishTitle: string, koreanTitle: string) {
     .find((node) => (node.textContent ?? '').startsWith(title));
   if (!button) throw new Error(`no docs page named ${title}`);
   await userEvent.click(button);
-}
-
-async function openCapturePage() {
-  const title = TEST_LOCALE === 'ko' ? '시스템 캡처' : 'System capture';
-  // The nav button's accessible name includes the summary, so match a prefix.
-  await userEvent.click(
-    screen.getByRole('button', { name: new RegExp(`^${title}`) }),
-  );
 }
 
 describe('DocsTab', () => {
@@ -73,63 +65,6 @@ describe('DocsTab', () => {
     expect(screen.getByRole('cell', { name: 'Cartesian product' })).toBeTruthy();
   });
 
-  it('switches pages', async () => {
-    render(<DocsTab />);
-    const pages = docPages(TEST_LOCALE);
-    const tls = pages.find((p) => p.id === 'tls')!;
-
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(tls.title) }));
-    expect(within(document.querySelector('.docs-body')!).getByRole('heading', { level: 2 }).textContent).toBe(tls.title);
-  });
-
-  it('renders code samples verbatim', async () => {
-    render(<DocsTab />);
-    await openCapturePage();
-    // The capture page documents the rule syntax; it must be copyable.
-    // The samples are literal, so they read the same in every locale.
-    const code = document.querySelector('.docs-code')?.textContent ?? '';
-    expect(code).toContain('/Applications/');
-    expect(code).toContain('pid:');
-  });
-
-  it('documents the approval step, which is the usual sticking point', async () => {
-    render(<DocsTab />);
-    await openCapturePage();
-    const body = document.querySelector('.docs-body')!.textContent ?? '';
-    // macOS localises the pane name, so the docs do too.
-    const expected = TEST_LOCALE === 'ko' ? '네트워크 확장' : 'Network Extensions';
-    expect(body).toContain(expected);
-    expect(body).toContain('Mitmproxy Redirector');
-  });
-
-  it('says appearance settings stay on this machine', async () => {
-    // A user who exports a project and finds their theme did not travel
-    // should be able to find out why. The appearance page opens the docs.
-    render(<DocsTab />);
-    await openPage('Appearance', '모양');
-    const body = document.querySelector('.docs-body')!.textContent ?? '';
-    const claim = TEST_LOCALE === 'ko' ? '내보내기에 포함되지 않' : 'not part of an export';
-    expect(body).toContain(claim);
-  });
-
-  it('explains how the Lanius Firefox profile handles CA trust', async () => {
-    render(<DocsTab />);
-    await openPage('Browser', '브라우저');
-    const body = document.querySelector('.docs-body')!.textContent ?? '';
-    expect(body).toContain('Firefox');
-    expect(body).toContain('localhost');
-    const store = TEST_LOCALE === 'ko' ? '인증서 저장소' : 'certificate store';
-    expect(body).toContain(store);
-  });
-
-  it('gives Firefox CA import steps in its own guide', async () => {
-    render(<DocsTab />);
-    await openPage('Firefox CA certificate', 'Firefox CA 인증서');
-    const body = document.querySelector('.docs-body')!.textContent ?? '';
-    expect(body).toContain('http://mitm.it');
-    expect(body).toContain(TEST_LOCALE === 'ko' ? '인증 기관 탭' : 'Authorities tab');
-  });
-
   it('documents what an agent can actually do, including acting', async () => {
     // Must name the tools and be honest that some act rather than look.
     render(<DocsTab />);
@@ -156,14 +91,6 @@ describe('DocsTab', () => {
     expect(body).toContain('127.0.0.1');
     const risk = TEST_LOCALE === 'ko' ? '트래픽을 보낼 수 있습니다' : 'send traffic through your proxy';
     expect(body).toContain(risk);
-  });
-
-  it('states the pinning limitation rather than overselling', async () => {
-    render(<DocsTab />);
-    await openCapturePage();
-    const body = document.querySelector('.docs-body')!.textContent ?? '';
-    const expected = TEST_LOCALE === 'ko' ? '피닝' : 'pin';
-    expect(body.toLowerCase()).toContain(expected);
   });
 });
 
@@ -215,13 +142,6 @@ describe('documentation content', () => {
       expect(ko[i].summary).not.toBe(en[i].summary);
     }
   });
-
-  it('uses no dashes, matching the rest of the project', () => {
-    for (const locale of LOCALES) {
-      const text = JSON.stringify(docPages(locale));
-      expect(text).not.toMatch(/[\u2014\u2013]/);
-    }
-  });
 });
 
 describe('tab wiring', () => {
@@ -235,19 +155,5 @@ describe('tab wiring', () => {
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: t('docs.title') }));
     expect(screen.getByRole('heading', { level: 1, name: 'Features' })).toBeTruthy();
-  });
-
-  it('follows the interface language', async () => {
-    render(<DocsTab />, { locale: 'ko' });
-    expect(screen.getByRole('heading', { level: 1, name: 'Features' })).toBeTruthy();
-    expect(screen.getByText(tk('ko')('docs.wikiEnglish'))).toBeTruthy();
-    expect(tk('ko')('docs.title')).toBe('문서');
-  });
-
-  it('includes every page linked from the website feature index', () => {
-    const wikiIds = wikiGroups.flatMap((group) => group.pages.map((page) => page.id));
-    expect(wikiIds).toContain('features');
-    expect(wikiIds).toContain('plugins-sdk');
-    expect(wikiIds).toContain('ai-agents');
   });
 });

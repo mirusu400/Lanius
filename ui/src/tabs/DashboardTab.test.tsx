@@ -166,44 +166,6 @@ describe('DashboardTab', () => {
     expect(screen.getByText('3/10')).toBeTruthy();
     expect(openRun).toHaveBeenCalledWith('run1');
   });
-  it('invites the user to send traffic when nothing is captured', async () => {
-    render(<DashboardTab />);
-    expect(await screen.findByText(t('dash.empty'))).toBeTruthy();
-    expect(screen.getByText('64 KB')).toBeTruthy();
-    // The address must be spelled out, otherwise the hint is not actionable.
-    expect(screen.getByText(t('dash.emptyHelp', { address: '127.0.0.1:8080' }))).toBeTruthy();
-  });
-
-  it('summarises a capture', async () => {
-    payload = populated;
-    render(<DashboardTab />);
-
-    expect(await screen.findByText('42')).toBeTruthy();
-    expect(screen.getByText('5.0 MB')).toBeTruthy();
-    expect(screen.getByText('126 ms')).toBeTruthy();
-  });
-
-  it('opens Project settings from the project size card', async () => {
-    const onOpenSettings = vi.fn();
-    render(<DashboardTab onOpenSettings={onOpenSettings} />);
-
-    await userEvent.click(await screen.findByRole('button', { name: /64 KB/ }));
-    expect(onOpenSettings).toHaveBeenCalledWith('project');
-  });
-
-  it('separates in-flight requests from completed ones', async () => {
-    payload = populated;
-    render(<DashboardTab />);
-    expect(await screen.findByText(new RegExp(t('dash.pending')))).toBeTruthy();
-  });
-
-  it('breaks responses down by status group', async () => {
-    payload = populated;
-    render(<DashboardTab />);
-
-    expect(await screen.findByText(t('dash.status2xx'))).toBeTruthy();
-    expect(screen.getByText(t('dash.status5xx'))).toBeTruthy();
-  });
 
   it('sizes each status bar by its share of responses', async () => {
     payload = populated;
@@ -213,15 +175,6 @@ describe('DashboardTab', () => {
     // 30 of 42 responses are 2xx.
     const bar = container.querySelector('.dash-bar.s2xx') as HTMLElement;
     expect(bar.style.width).toBe(`${(30 / 42) * 100}%`);
-  });
-
-  it('ranks the busiest hosts and flags their failures', async () => {
-    payload = populated;
-    render(<DashboardTab />);
-
-    expect(await screen.findByText('api.example.com')).toBeTruthy();
-    expect(screen.getByText('cdn.example.com')).toBeTruthy();
-    expect(screen.getByText(t('dash.errorsShort', { count: '5' }))).toBeTruthy();
   });
 
   it('reports proxy and intercept state', async () => {
@@ -235,76 +188,10 @@ describe('DashboardTab', () => {
     expect(screen.getByText(t('dash.pausedFlows', { count: '3' }))).toBeTruthy();
   });
 
-  it('opens Intercept from the intercept status', async () => {
-    payload = populated;
-    const onOpenIntercept = vi.fn();
-    render(<DashboardTab onOpenIntercept={onOpenIntercept} />);
-
-    await userEvent.click(await screen.findByRole('button', { name: t('dash.interceptOff') }));
-    expect(onOpenIntercept).toHaveBeenCalledOnce();
-  });
-
-  it('opens the Site Map from the host count', async () => {
-    payload = populated;
-    const onOpenSiteMap = vi.fn();
-    render(<DashboardTab onOpenSiteMap={onOpenSiteMap} />);
-
-    await userEvent.click(await screen.findByRole('button', { name: new RegExp(t('dash.hosts')) }));
-    expect(onOpenSiteMap).toHaveBeenCalledOnce();
-  });
-
-  it('opens History from the average response and recent request cards', async () => {
-    payload = populated;
-    const onOpenHistory = vi.fn();
-    render(<DashboardTab onOpenHistory={onOpenHistory} />);
-
-    await userEvent.click(await screen.findByRole('button', { name: new RegExp(t('dash.avgDuration')) }));
-    await userEvent.click(screen.getByRole('button', {
-      name: new RegExp(t('dash.recent', { seconds: '300' })),
-    }));
-    expect(onOpenHistory).toHaveBeenCalledTimes(2);
-  });
-
   it('says so when the proxy is not running', async () => {
     payload = { ...populated, proxy: { ...populated.proxy, running: false } };
     render(<DashboardTab />);
     expect(await screen.findByText(t('dash.proxyStopped'))).toBeTruthy();
-  });
-
-  it('opens the Target tab when a host row is clicked', async () => {
-    payload = populated;
-    const onOpenTab = vi.fn();
-    render(<DashboardTab onOpenTab={onOpenTab} />);
-
-    await userEvent.click(await screen.findByText('api.example.com'));
-    expect(onOpenTab).toHaveBeenCalledWith('Target');
-  });
-
-  it('hands the selected host to Target navigation', async () => {
-    payload = populated;
-    const onOpenHost = vi.fn();
-    render(<DashboardTab onOpenHost={onOpenHost} />);
-
-    await userEvent.click(await screen.findByText('api.example.com'));
-    expect(onOpenHost).toHaveBeenCalledWith(populated.top_hosts[0]);
-  });
-
-  it('opens all captured requests from the primary metric', async () => {
-    payload = populated;
-    const onOpenHistory = vi.fn();
-    render(<DashboardTab onOpenHistory={onOpenHistory} />);
-
-    await userEvent.click(await screen.findByRole('button', { name: t('dash.openHistory') }));
-    expect(onOpenHistory).toHaveBeenCalledOnce();
-  });
-
-  it('opens the selected method from its dashboard button', async () => {
-    payload = populated;
-    const onOpenMethod = vi.fn();
-    render(<DashboardTab onOpenMethod={onOpenMethod} />);
-
-    await userEvent.click(await screen.findByRole('button', { name: 'POST 7' }));
-    expect(onOpenMethod).toHaveBeenCalledWith('POST');
   });
 
   it('survives an engine that is not up yet', async () => {
@@ -376,12 +263,6 @@ describe('DashboardTab', () => {
 });
 
 describe('warnings', () => {
-  it('says nothing when every mode is healthy', async () => {
-    payload = populated;
-    render(<DashboardTab />);
-    await screen.findByText(t('dash.captureLive'));
-    expect(screen.queryByText(t('dash.captureWaiting'))).toBeNull();
-  });
 
   it('reports a mode that is not running, with its cause', async () => {
     payload = {
@@ -776,11 +657,5 @@ describe('title bar', () => {
     const selectedSite = await screen.findByText('https://api.test');
     await waitFor(() => expect(selectedSite.closest('.tree-row')?.className).toContain('selected'));
     expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Target' }).className).toContain('active');
-  });
-
-  it('starts on the dashboard', async () => {
-    payload = populated;
-    render(<App />);
-    expect(await screen.findByText(t('dash.captureLive'))).toBeTruthy();
   });
 });

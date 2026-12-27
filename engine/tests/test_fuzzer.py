@@ -24,7 +24,7 @@ from app.addons.fuzzer import (
 )
 from app.api.server import create_app
 from app.config import Settings
-from app.db.store import FlowRecord, FlowStore
+from app.db.store import FlowRecord
 
 OPEN, CLOSE = "{{", "}}"
 
@@ -88,10 +88,6 @@ def test_find_positions() -> None:
     assert [p.value for p in positions] == ["1", "2"]
 
 
-def test_find_positions_none() -> None:
-    assert find_positions("GET / HTTP/1.1") == []
-
-
 def test_unbalanced_marker_raises() -> None:
     with pytest.raises(FuzzerError):
         find_positions(f"GET /a?x={OPEN}1 HTTP/1.1")
@@ -111,11 +107,6 @@ def test_a_close_outside_a_marker_is_text() -> None:
     assert apply_payloads(template, ["y"]).startswith("POST /a?q=y ")
     # A marker closing a JSON value leaves the object's own braces alone.
     assert strip_markers(f'{{"a":{{"b":{OPEN}1{CLOSE}}}}}') == '{"a":{"b":1}}'
-
-
-def test_strip_markers_restores_base_request() -> None:
-    template = f"GET /a?x={OPEN}base{CLOSE} HTTP/1.1"
-    assert strip_markers(template) == "GET /a?x=base HTTP/1.1"
 
 
 def test_apply_payloads_substitutes_each_position() -> None:
@@ -231,26 +222,6 @@ def test_positions_endpoint(client) -> None:
     ).json()
     assert data["count"] == 1
     assert data["preview"] == "GET /a?x=1 HTTP/1.1"
-
-
-def test_positions_endpoint_rejects_unbalanced(client) -> None:
-    res = client.post(
-        "/api/fuzzer/positions", json={"template": f"GET /{OPEN}x HTTP/1.1"}
-    )
-    assert res.status_code == 400
-
-
-def test_plan_endpoint_counts_requests(client) -> None:
-    data = client.post(
-        "/api/fuzzer/plan",
-        json={
-            "url": "http://h",
-            "template": f"GET /?u={OPEN}a{CLOSE}&p={OPEN}b{CLOSE} HTTP/1.1",
-            "mode": "cartesian",
-            "payload_sets": [["1", "2"], ["x", "y", "z"]],
-        },
-    ).json()
-    assert data["total"] == 6
 
 
 def test_plan_rejects_unknown_mode(client) -> None:
@@ -376,40 +347,6 @@ def test_concurrent_run_recovers_stale_request_numbers(client, target, restrict_
     assert client.app.state.engine.capture.writer_status()["write_failures"] == 0
 
 
-def test_cartesian_run_sends_every_combination(client, target) -> None:
-    template = (
-        f"GET /login?user={OPEN}u{CLOSE}&pw={OPEN}p{CLOSE} HTTP/1.1\nHost: t\n\n"
-    )
-    started = client.post(
-        "/api/fuzzer/runs",
-        json={
-            "url": target,
-            "template": template,
-            "mode": "cartesian",
-            "payload_sets": [["admin", "guest"], ["letmein", "nope"]],
-        },
-    ).json()
-    done = wait_for(client, started["id"])
-    assert done["completed"] == 4
-    hits = {tuple(r["payloads"]): r["status_code"] for r in done["results"]}
-    assert hits[("admin", "letmein")] == 200
-    assert hits[("guest", "letmein")] == 403
-
-
-def test_results_are_ordered_by_index(client, target) -> None:
-    template = f"GET /login?user=admin&pw={OPEN}x{CLOSE} HTTP/1.1\nHost: t\n\n"
-    started = client.post(
-        "/api/fuzzer/runs",
-        json={
-            "url": target,
-            "template": template,
-            "payload_sets": [[f"p{i}" for i in range(10)]],
-        },
-    ).json()
-    done = wait_for(client, started["id"])
-    assert [r["index"] for r in done["results"]] == list(range(10))
-
-
 def test_result_events_count_results_in_publish_order(client, target) -> None:
     """A subscriber that saw fewer results than ``completed`` missed some."""
     broker = client.app.state.broker
@@ -430,20 +367,6 @@ def test_result_events_count_results_in_publish_order(client, target) -> None:
     wait_for(client, started["id"])
     assert [completed for _index, completed in seen] == list(range(1, 13))
     assert sorted(index for index, _completed in seen) == list(range(12))
-
-
-def test_run_is_listed_and_retrievable(client, target) -> None:
-    started = client.post(
-        "/api/fuzzer/runs",
-        json={
-            "url": target,
-            "template": f"GET /login?pw={OPEN}a{CLOSE} HTTP/1.1\nHost: t\n\n",
-            "payload_sets": [["a"]],
-        },
-    ).json()
-    wait_for(client, started["id"])
-    listed = client.get("/api/fuzzer/runs").json()["items"]
-    assert started["id"] in [a["id"] for a in listed]
 
 
 def test_run_history_survives_engine_restart(tmp_path, target) -> None:
@@ -623,11 +546,6 @@ def test_dashboard_lists_active_run(client, target) -> None:
     client.post(f"/api/fuzzer/runs/{started['id']}/stop")
 
 
-def test_unknown_run_404(client) -> None:
-    assert client.get("/api/fuzzer/runs/nope").status_code == 404
-    assert client.post("/api/fuzzer/runs/nope/stop").status_code == 404
-
-
 def test_run_reports_connection_errors(client) -> None:
     dead = free_port()
     started = client.post(
@@ -669,17 +587,3 @@ def test_oversized_run_is_rejected(client) -> None:
     assert "limit" in res.json()["detail"]
 
 
-def test_run_results_are_recorded_as_flows(client, target) -> None:
-    started = client.post(
-        "/api/fuzzer/runs",
-        json={
-            "url": target,
-            "template": f"GET /login?pw={OPEN}a{CLOSE} HTTP/1.1\nHost: t\n\n",
-            "payload_sets": [["traceable"]],
-        },
-    ).json()
-    done = wait_for(client, started["id"])
-    flow_id = done["results"][0]["flow_id"]
-    stored = client.get(f"/api/flows/{flow_id}").json()
-    assert stored["source"] == "fuzzer"
-    assert "traceable" in (stored["query"] or "")

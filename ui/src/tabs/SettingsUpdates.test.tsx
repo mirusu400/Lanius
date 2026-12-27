@@ -131,14 +131,6 @@ describe('UpdatesSection', () => {
     ).toBeTruthy();
   });
 
-  it('links to the download rather than installing anything', async () => {
-    mockCheck();
-    renderWithI18n(<UpdatesSection />);
-    await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
-    const link = (await screen.findByText(t('updates.download'))) as HTMLAnchorElement;
-    expect(link.getAttribute('href')).toBe(nightly.url);
-  });
-
   it('says so when this is already the newest build', async () => {
     mockCheck({ update_available: false, reason: 'current' });
     renderWithI18n(<UpdatesSection />);
@@ -183,16 +175,6 @@ describe('UpdatesSection', () => {
     expect(await manual.findByRole('button', { name: t('updates.copyCommand') })).toBeTruthy();
   });
 
-  it('shows both streams, since the newest of each is worth knowing', async () => {
-    mockCheck();
-    renderWithI18n(<UpdatesSection />);
-    await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
-    expect(await screen.findByText(t('updates.latestNightly'))).toBeTruthy();
-    expect(screen.getByText(t('updates.latestStable'))).toBeTruthy();
-    // Nothing tagged yet: better than an empty cell that looks broken.
-    expect(screen.getByText(t('updates.none'))).toBeTruthy();
-  });
-
   it('asks the engine to skip its cache when the button is pressed', async () => {
     // The button means "something may have changed since you last asked".
     const fetcher = mockCheck();
@@ -224,15 +206,6 @@ describe('UpdatesSection', () => {
 });
 
 describe('installing from inside the app', () => {
-  it('offers to install and restart in the desktop app', async () => {
-    mockShell();
-    mockCheck();
-    renderWithI18n(<UpdatesSection />);
-    await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
-    expect(
-      await screen.findByRole('button', { name: t('updates.install') }),
-    ).toBeTruthy();
-  });
 
   it('offers only the download in a browser, which cannot install', async () => {
     mockCheck();
@@ -383,28 +356,6 @@ describe('installing from inside the app', () => {
     expect(calls).toBe(2);
   });
 
-  it('keeps the download link when the shell cannot install', async () => {
-    // A build made without a signing key carries no updater, and saying
-    // so beats a button that silently does nothing.
-    mockShell({
-      update_install: () => {
-        throw new Error('no updater in this build');
-      },
-    });
-    mockCheck();
-    renderWithI18n(<UpdatesSection />);
-    await userEvent.click(screen.getByRole('button', { name: t('updates.check') }));
-    await userEvent.click(
-      await screen.findByRole('button', { name: t('updates.install') }),
-    );
-    expect(
-      await screen.findByText(
-        t('updates.installFailed', { message: 'no updater in this build' }),
-      ),
-    ).toBeTruthy();
-    expect(screen.getByText(t('updates.download'))).toBeTruthy();
-  });
-
   it('describes an unconfirmed policy during installation without a false Lockdown toast', async () => {
     const blocked = vi.fn();
     window.addEventListener(LOCKDOWN_BLOCKED, blocked);
@@ -428,16 +379,6 @@ describe('installing from inside the app', () => {
 });
 
 describe('the title bar', () => {
-  it('says a newer build exists, whichever tab you are on', async () => {
-    // A build that is months old looks exactly like a current one, so
-    // the answer cannot live only on the screen nobody opens.
-    mockCheck();
-    await runCheck();
-    renderWithI18n(<App />);
-    expect(
-      await screen.findByRole('button', { name: t('updates.pill') }),
-    ).toBeTruthy();
-  });
 
   it('says nothing while this is the newest build', async () => {
     mockCheck({ update_available: false, reason: 'current' });

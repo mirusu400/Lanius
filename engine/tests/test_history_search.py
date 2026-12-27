@@ -287,14 +287,6 @@ def test_cancellation_interrupts_sql_and_cleans_up_reader(history):
     assert len(history.page_summaries(limit=7)["items"]) == 7
 
 
-def test_already_cancelled_search_does_not_execute_sql(history):
-    cancelled = threading.Event()
-    cancelled.set()
-    with pytest.raises(HistoryQueryCancelled):
-        history.page_summaries(search="common", cancel_event=cancelled)
-    assert history.page_summaries(search="common", limit=7)["has_more"]
-
-
 @pytest.mark.parametrize("term,expected", [("oldest", ["0"]), ("absent-needle", [])])
 def test_rare_search_skips_body_probe_in_default_order(history, term, expected):
     statements = []

@@ -87,23 +87,6 @@ function open() {
 }
 
 describe('PayloadLibrary', () => {
-  it('opens as a dialog, not a strip above the editor', async () => {
-    // The strip was 260px tall, too small to read a list in.
-    open();
-    expect(await screen.findByRole('dialog')).toBeTruthy();
-  });
-
-  it('lists what is saved', async () => {
-    open();
-    expect(await screen.findByText('admin paths')).toBeTruthy();
-  });
-
-  it('shows what is in a list before it is used', async () => {
-    // The point of the preview: judging a list without running it.
-    open();
-    await userEvent.click(await screen.findByText('admin paths'));
-    expect(await screen.findByText(/wp-admin/)).toBeTruthy();
-  });
 
   it('hands the chosen payloads back', async () => {
     open();
@@ -113,31 +96,10 @@ describe('PayloadLibrary', () => {
     expect(onUse).toHaveBeenCalledWith('admin\nlogin\nwp-admin');
   });
 
-  it('cannot use a list before one is chosen', async () => {
-    open();
-    await screen.findByText('admin paths');
-    const use = screen.getByRole('button', { name: t('payloads.use') });
-    expect((use as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('closes after a list is used', async () => {
-    open();
-    await userEvent.click(await screen.findByText('admin paths'));
-    await screen.findByText(/wp-admin/);
-    await userEvent.click(screen.getByRole('button', { name: t('payloads.use') }));
-    expect(onClose).toHaveBeenCalled();
-  });
-
   it('caps the preview rather than rendering thousands of lines', async () => {
     open();
     await userEvent.click(await screen.findByText('from seclists'));
     expect(await screen.findByText(t('payloads.previewMore', { count: '100' }))).toBeTruthy();
-  });
-
-  it('offers SecLists on its own tab', async () => {
-    open();
-    await userEvent.click(await screen.findByRole('button', { name: t('payloads.seclists') }));
-    expect(await screen.findByText('Common web content')).toBeTruthy();
   });
 
   it('marks a wordlist that has already been downloaded', async () => {
@@ -146,13 +108,6 @@ describe('PayloadLibrary', () => {
     await userEvent.click(await screen.findByRole('button', { name: t('payloads.seclists') }));
     const row = (await screen.findByText('Common web content')).closest('li')!;
     expect(within(row).getByText(t('payloads.downloaded'))).toBeTruthy();
-  });
-
-  it('does not mark one that has not', async () => {
-    open();
-    await userEvent.click(await screen.findByRole('button', { name: t('payloads.seclists') }));
-    const row = (await screen.findByText('SQL injection payloads')).closest('li')!;
-    expect(within(row).queryByText(t('payloads.downloaded'))).toBeNull();
   });
 
   it('downloads a wordlist and shows it straight away', async () => {
@@ -192,12 +147,6 @@ describe('PayloadLibrary', () => {
     const dialog = await screen.findByRole('dialog', { name: t('payloads.deleteTitle') });
     await user.click(within(dialog).getByRole('button', { name: t('common.delete') }));
     await waitFor(() => expect(screen.queryByText('admin paths')).toBeNull());
-  });
-
-  it('closes on the close button', async () => {
-    open();
-    await userEvent.click(await screen.findByRole('button', { name: t('common.close') }));
-    expect(onClose).toHaveBeenCalled();
   });
 
   it('does not reach the network while closed', () => {

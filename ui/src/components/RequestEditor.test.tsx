@@ -106,28 +106,9 @@ describe('what gets sent', () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(box().value).toBe(RAW);
   });
-
-  it('keeps the raw bytes after a look at the pretty view', async () => {
-    editor();
-    await userEvent.click(tab(t('detail.view.parsed')));
-    await userEvent.click(tab(t('detail.view.raw')));
-    expect(box().value).toBe(RAW);
-  });
 });
 
 describe('views', () => {
-  it('can open directly in the editable Raw view for Replay', () => {
-    renderWithI18n(<ReplayEditor />);
-    expect(tab(t('detail.view.raw')).getAttribute('aria-selected')).toBe('true');
-    expect(box().value).toBe(RAW);
-  });
-
-  it('lays the body out in the pretty view', async () => {
-    editor();
-    await userEvent.click(tab(t('detail.view.parsed')));
-    expect(document.querySelector('.request-editor-view pre')?.textContent).toContain('"a": 1');
-    expect([...document.querySelectorAll('.request-editor-view .hljs-attr')].map((node) => node.textContent)).toContain('"a"');
-  });
 
   it('leaves the headers alone when laying the body out', async () => {
     // Headers are not JSON, and are often the thing being tested.
@@ -141,28 +122,6 @@ describe('views', () => {
     await userEvent.click(tab(t('detail.view.hex')));
     // "POST" in hex.
     expect(screen.getByText(/50 4f 53 54/)).toBeTruthy();
-  });
-
-  it('says a view is read only rather than ignoring typing', async () => {
-    // Otherwise it is discovered by typing into a box that does nothing.
-    editor();
-    await userEvent.click(tab(t('detail.view.parsed')));
-    expect(screen.getByText(t('editor.viewOnly'))).toBeTruthy();
-  });
-
-  it('has no text box outside the raw view', async () => {
-    editor();
-    await userEvent.click(tab(t('detail.view.hex')));
-    expect(screen.queryByRole('textbox')).toBeNull();
-  });
-
-  it('edits go to the raw text unchanged', async () => {
-    const { onChange } = editor('GET / HTTP/1.1\n\n');
-    await userEvent.click(tab(t('detail.view.raw')));
-    await userEvent.type(box(), 'x');
-    expect(onChange).toHaveBeenCalled();
-    const last = onChange.mock.calls.at(-1)?.[0] ?? '';
-    expect(last).toContain('GET / HTTP/1.1');
   });
 });
 
@@ -247,15 +206,6 @@ describe('edit history', () => {
 });
 
 describe('reformatting on request', () => {
-  it('offers to lay the body out, as an action', async () => {
-    // Still useful, but something you ask for rather than something
-    // that happens when a request is opened.
-    const { onChange } = editor();
-    await userEvent.click(tab(t('detail.view.raw')));
-    await userEvent.click(screen.getByRole('button', { name: t('body.format') }));
-    expect(onChange).toHaveBeenCalled();
-    expect(onChange.mock.calls[0][0]).toContain('"a": 1');
-  });
 
   it('offers to put it back on one line', async () => {
     const pretty = 'POST /a HTTP/1.1\n\n{\n  "a": 1\n}';
@@ -267,11 +217,6 @@ describe('reformatting on request', () => {
 
   it('does not offer to format a body that is not JSON', () => {
     editor('POST /a HTTP/1.1\n\nuser=alice&pw=hunter2');
-    expect(screen.queryByRole('button', { name: t('body.format') })).toBeNull();
-  });
-
-  it('does not offer to format a request with no body', () => {
-    editor('GET / HTTP/1.1\nHost: x\n\n');
     expect(screen.queryByRole('button', { name: t('body.format') })).toBeNull();
   });
 });

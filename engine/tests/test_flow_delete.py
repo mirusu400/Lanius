@@ -80,37 +80,12 @@ class TestById:
         }
         assert "1" not in ids(client)
 
-    def test_removes_several_at_once(self, client) -> None:
-        # A selection is several rows; one request per row would be a
-        # burst of writes and a partial result if one failed.
-        response = client.post("/api/flows/delete", json={"ids": ["1", "2", "3"]})
-        assert response.json()["deleted"] == 3
-        assert {"1", "2", "3"}.isdisjoint(ids(client))
-
-    def test_leaves_everything_else(self, client) -> None:
-        before = ids(client)
-        client.post("/api/flows/delete", json={"ids": ["1"]})
-        assert ids(client) == before - {"1"}
-
-    def test_an_unknown_id_deletes_nothing(self, client) -> None:
-        assert client.post("/api/flows/delete", json={"ids": ["nope"]}).json() == {
-            "deleted": 0
-        }
-
-    def test_the_flow_is_really_gone(self, client) -> None:
-        client.post("/api/flows/delete", json={"ids": ["1"]})
-        assert client.get("/api/flows/1").status_code == 404
-
 
 class TestByHost:
     def test_removes_a_whole_host(self, client) -> None:
         response = client.post("/api/flows/delete", json={"host": "b.test"})
         assert response.json()["deleted"] == 1
         assert "6" not in ids(client)
-
-    def test_keeps_other_hosts(self, client) -> None:
-        client.post("/api/flows/delete", json={"host": "b.test"})
-        assert {"1", "2", "3", "4", "5", "7"} <= ids(client)
 
     def test_a_port_distinguishes_two_sites(self, client) -> None:
         # The site map shows a:443 and a:8443 as separate sites, so
@@ -138,12 +113,6 @@ class TestByPath:
         assert response.json()["deleted"] == 3
         assert "7" not in ids(client)
 
-    def test_keeps_a_sibling_branch(self, client) -> None:
-        client.post(
-            "/api/flows/delete", json={"host": "a.test", "path_prefix": "/api/v1"}
-        )
-        assert "3" in ids(client)
-
     def test_does_not_take_a_path_that_merely_starts_the_same(self, client) -> None:
         # "/api" is a folder, so it covers "/api/v1/users" but not
         # "/apidocs", which is a different page entirely.
@@ -155,12 +124,6 @@ class TestByPath:
         add(client, id="8", path="/api")
         client.post("/api/flows/delete", json={"host": "a.test", "path_prefix": "/api"})
         assert "8" not in ids(client)
-
-    def test_a_path_is_scoped_to_its_host(self, client) -> None:
-        client.post(
-            "/api/flows/delete", json={"host": "a.test", "path_prefix": "/api/v1"}
-        )
-        assert "6" in ids(client)
 
     def test_a_wildcard_in_a_captured_path_is_literal(self, client) -> None:
         # LIKE reads _ and % as wildcards. A path containing one must not

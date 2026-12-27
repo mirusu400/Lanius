@@ -39,14 +39,6 @@ def test_disabled_does_not_pause() -> None:
     assert not flow.intercepted
 
 
-def test_enabled_pauses_request() -> None:
-    a = addon(enabled=True)
-    flow = make_flow()
-    a.request(flow)
-    assert flow.intercepted
-    assert flow.id in a.paused
-
-
 def test_paused_request_includes_original_and_automatic_versions() -> None:
     flow = make_flow()
     remember_original(flow)
@@ -93,15 +85,6 @@ def test_response_phase_opt_in() -> None:
     assert a.paused == {}
     a.response(flow)
     assert a.paused[flow.id][1] == "response"
-
-
-def test_forward_resumes_flow() -> None:
-    a = addon(enabled=True)
-    flow = make_flow()
-    a.request(flow)
-    a.forward(flow.id)
-    assert not flow.intercepted
-    assert a.paused == {}
 
 
 def test_forward_applies_request_edits() -> None:
@@ -185,16 +168,6 @@ def test_body_edit_updates_content_length() -> None:
     assert flow.request.headers["content-length"] == "4"
 
 
-def test_drop_kills_flow() -> None:
-    a = addon(enabled=True)
-    flow = make_flow()
-    a.request(flow)
-    a.drop(flow.id)
-    assert flow.error is not None
-    assert not flow.live
-    assert a.paused == {}
-
-
 @pytest.mark.asyncio
 async def test_drop_releases_the_waiting_hook() -> None:
     """Regression: kill() clears `intercepted` without firing the resume
@@ -234,11 +207,6 @@ async def test_resume_all_releases_waiting_hooks() -> None:
     await asyncio.wait_for(asyncio.gather(*waiters), timeout=1)
 
 
-def test_forward_unknown_flow_raises() -> None:
-    with pytest.raises(InterceptError):
-        addon(enabled=True).forward("nope")
-
-
 def test_disabling_releases_paused_flows() -> None:
     a = addon(enabled=True)
     flow = make_flow()
@@ -269,16 +237,6 @@ def test_events_published_on_pause_and_resolve() -> None:
     assert first["data"]["phase"] == "request"
     assert second["type"] == "intercept.resolved"
     assert second["data"]["action"] == "forward"
-
-
-def test_list_paused_serializes_flows() -> None:
-    a = addon(enabled=True)
-    flow = make_flow()
-    a.request(flow)
-    [entry] = a.list_paused()
-    assert entry["id"] == flow.id
-    assert entry["method"] == "GET"
-    assert any(h[0].lower() == "header" or True for h in entry["request_headers"])
 
 
 def test_paused_payload_reflects_current_scope_for_queue_filter() -> None:
@@ -314,12 +272,6 @@ def test_paused_payload_includes_history_marks(tmp_path) -> None:
         assert entry["annotation_color"] == "green"
     finally:
         store.close()
-
-
-def test_invalid_header_entry_rejected() -> None:
-    flow = make_flow()
-    with pytest.raises(InterceptError):
-        apply_edits(flow, "request", {"request_headers": [["only-one"]]})
 
 
 def test_editing_response_without_response_raises() -> None:

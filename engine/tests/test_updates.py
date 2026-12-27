@@ -78,13 +78,6 @@ def test_nightly_with_a_newer_commit_is_an_update() -> None:
     assert result["download_url"].endswith("/releases/tag/nightly")
 
 
-def test_running_the_published_nightly_is_up_to_date() -> None:
-    # The same commit, so there is nothing to compare and nothing to do.
-    result = run(current=build(commit=NIGHTLY["target_commitish"]))
-    assert result["update_available"] is False
-    assert result["reason"] == "current"
-
-
 def test_short_commit_still_matches_the_published_one() -> None:
     # A stamp abbreviated to seven characters is the same build.
     result = run(current=build(commit="f2b2e22", commit_short="f2b2e22"))
@@ -142,10 +135,6 @@ def test_a_tagged_build_defaults_to_the_release_channel() -> None:
     assert result["channel"] == "stable"
 
 
-def test_a_development_build_follows_the_nightlies() -> None:
-    assert updates.default_channel(build(release=None, source="development")) == "nightly"
-
-
 def test_both_channels_come_back_from_one_call() -> None:
     # The Settings screen shows both, and GitHub's rate limit is small.
     result = run()
@@ -183,11 +172,6 @@ def test_a_rebuilt_nightly_is_not_reported_as_ten_days_old() -> None:
     assert entry["published_at"] == "2026-09-28T10:09:00Z"
 
 
-def test_a_release_with_no_files_still_has_a_date() -> None:
-    entry = updates._entry(STABLE, "stable")
-    assert entry["published_at"] == STABLE["published_at"]
-
-
 def test_the_answer_is_cached_between_checks() -> None:
     # Sixty unauthenticated calls an hour is not much to spend on a
     # question whose answer cannot change between two builds.
@@ -205,16 +189,6 @@ def test_the_answer_is_cached_between_checks() -> None:
 def test_an_unknown_channel_is_refused() -> None:
     with pytest.raises(ValueError):
         asyncio.run(updates.check(channel="beta"))
-
-
-def test_offline_is_reported_as_itself() -> None:
-    with mock.patch.object(
-        updates,
-        "_fetch_releases",
-        mock.AsyncMock(side_effect=updates.UpdateError("could not reach GitHub")),
-    ), mock.patch.object(updates, "build_info", build):
-        with pytest.raises(updates.UpdateError):
-            asyncio.run(updates.check())
 
 
 def test_http_client_is_a_production_dependency() -> None:

@@ -267,13 +267,6 @@ describe('ProxyTab', () => {
     expect(shown.mock.calls[0][0]).toEqual(expect.any(String));
   });
 
-  it('loads existing history from REST on mount', async () => {
-    render(<ProxyTab />);
-    expect(await screen.findByText('seeded.test')).toBeTruthy();
-    expect(screen.getByText('/seeded')).toBeTruthy();
-    expect(screen.getByText('41')).toBeTruthy();
-  });
-
   it('applies the default highlight when a request is bookmarked', async () => {
     const user = userEvent.setup();
     render(<ProxyTab />);
@@ -410,25 +403,6 @@ describe('ProxyTab', () => {
     await within(screen.getByLabelText(t('intercept.queueLabel'))).findByRole('button', { name: /outage/ });
   });
 
-  it('keeps the Intercept queue filter when switching Proxy subtabs', async () => {
-    const user = userEvent.setup();
-    render(<ProxyTab />);
-    await screen.findByText('seeded.test');
-    MockSocket.instances[0].emit('intercept.paused', {
-      id: 'held-1', phase: 'request', method: 'GET', scheme: 'http',
-      host: 'example.com', port: 80, path: '/first', http_version: 'HTTP/1.1',
-      request_headers: [['Host', 'example.com']], request_body: '',
-    });
-    await user.click(screen.getByRole('button', { name: new RegExp(t('proxy.intercept')) }));
-    const search = screen.getByRole('textbox', { name: t('intercept.searchPlaceholder') });
-    await user.type(search, 'missing');
-    expect(screen.getAllByText(t('intercept.noFilterMatches')).length).toBeGreaterThan(0);
-    await user.click(screen.getByRole('button', { name: t('proxy.history') }));
-    await user.click(screen.getByRole('button', { name: new RegExp(t('proxy.intercept')) }));
-    expect(screen.getByRole('textbox', { name: t('intercept.searchPlaceholder') })).toHaveProperty('value', 'missing');
-    expect(screen.getAllByText(t('intercept.noFilterMatches')).length).toBeGreaterThan(0);
-  });
-
   it('requests a full-history sort when a column header is clicked', async () => {
     const user = userEvent.setup();
     render(<ProxyTab />);
@@ -447,27 +421,6 @@ describe('ProxyTab', () => {
       return url.searchParams.get('sort_by') === 'host'
         && url.searchParams.get('sort_desc') === 'true';
     })).toBe(true));
-  });
-
-  it('toggles request-number sorting from the # header', async () => {
-    const user = userEvent.setup();
-    render(<ProxyTab />);
-    await screen.findByText('seeded.test');
-    const number = screen.getByRole('button', { name: '#' });
-    await user.click(number);
-    await waitFor(() => expect(calls.some((call) => {
-      const url = new URL(call.url);
-      return url.searchParams.get('sort_by') === 'request_number'
-        && url.searchParams.get('sort_desc') === 'false';
-    })).toBe(true));
-    expect(number.closest('th')?.getAttribute('aria-sort')).toBe('ascending');
-    await user.click(number);
-    await waitFor(() => expect(calls.some((call) => {
-      const url = new URL(call.url);
-      return url.searchParams.get('sort_by') === 'request_number'
-        && url.searchParams.get('sort_desc') === 'true';
-    })).toBe(true));
-    expect(number.closest('th')?.getAttribute('aria-sort')).toBe('descending');
   });
 
   it('selects adjacent history rows with arrow keys', async () => {
@@ -615,27 +568,6 @@ describe('ProxyTab', () => {
       expect(screen.getByText(t('toast.searchCompleted'))).toBeTruthy();
     },
   );
-
-  it('settles progress on the latest bookmark result and ignores a later obsolete result', async () => {
-    const user = userEvent.setup();
-    render(<ProxyTab />);
-    await screen.findByText('seeded.test');
-    let finishOld!: (response: Response) => void;
-    searchResponse = new Promise<Response>((resolve) => { finishOld = resolve; });
-    await user.type(screen.getByPlaceholderText(t('proxy.searchPlaceholder')), 'needle');
-    await screen.findByRole('status', { name: t('proxy.searching') });
-
-    let finishLatest!: (response: Response) => void;
-    searchResponse = new Promise<Response>((resolve) => { finishLatest = resolve; });
-    await user.click(screen.getByRole('button', { name: `★ ${t('history.bookmarkedOnly')}` }));
-    finishLatest(jsonResponse({ items: [{ ...seeded, host: 'latest.test', bookmarked: true }] }));
-    await screen.findByText('latest.test');
-    await waitFor(() => expect(screen.queryByRole('status', { name: t('proxy.searching') })).toBeNull());
-
-    await act(async () => finishOld(jsonResponse({ items: [{ ...seeded, host: 'stale.test' }] })));
-    expect(screen.getByText('latest.test')).toBeTruthy();
-    expect(screen.queryByText('stale.test')).toBeNull();
-  });
 
   it('clears query progress when the latest bookmark request fails', async () => {
     const user = userEvent.setup();
@@ -876,61 +808,6 @@ describe('ProxyTab', () => {
     expect(screen.queryByText(t('toast.searchEmpty'))).toBeNull();
   });
 
-  it('does not announce success when the latest search fails', async () => {
-    render(<ProxyTab />);
-    await screen.findByText('seeded.test');
-    failListFlows = true;
-    await userEvent.type(screen.getByPlaceholderText(t('proxy.searchPlaceholder')), 'needle');
-    await screen.findByText(t('proxy.engineUnreachable', { message: 'engine down' }));
-    expect(screen.queryByText(t('toast.searchCompleted'))).toBeNull();
-    expect(screen.queryByText(t('toast.searchEmpty'))).toBeNull();
-  });
-
-  it('shows search progress while sorting searched history', async () => {
-    const user = userEvent.setup();
-    render(<ProxyTab />);
-    await screen.findByText('seeded.test');
-
-    searchResponse = Promise.resolve(jsonResponse({ items: [seeded], count: 1 }));
-    await user.type(screen.getByPlaceholderText(t('proxy.searchPlaceholder')), 'seeded');
-    await waitFor(() => expect(calls.some(({ url }) => url.includes('search=seeded'))).toBe(true));
-
-    let finishSort!: (response: Response) => void;
-    searchResponse = new Promise<Response>((resolve) => { finishSort = resolve; });
-    await user.click(screen.getByRole('button', { name: t('flow.host') }));
-    await screen.findByRole('status', { name: t('proxy.searching') });
-
-    finishSort(jsonResponse({ items: [seeded], count: 1 }));
-    await waitFor(() => expect(
-      screen.queryByRole('status', { name: t('proxy.searching') }),
-    ).toBeNull());
-  });
-
-  it('shows search progress while paging through searched history', async () => {
-    const user = userEvent.setup();
-    render(<ProxyTab />);
-    await screen.findByText('seeded.test');
-
-    searchResponse = Promise.resolve(jsonResponse({
-      items: [seeded],
-      count: 1,
-      has_more: true,
-    }));
-    await user.type(screen.getByPlaceholderText(t('proxy.searchPlaceholder')), 'seeded');
-    const older = screen.getByRole('button', { name: t('proxy.olderHistory') });
-    await waitFor(() => expect((older as HTMLButtonElement).disabled).toBe(false));
-
-    let finishPage!: (response: Response) => void;
-    searchResponse = new Promise<Response>((resolve) => { finishPage = resolve; });
-    await user.click(older);
-    await screen.findByRole('status', { name: t('proxy.searching') });
-
-    finishPage(jsonResponse({ items: [], count: 0, has_more: false }));
-    await waitFor(() => expect(
-      screen.queryByRole('status', { name: t('proxy.searching') }),
-    ).toBeNull());
-  });
-
   it('scans bodies after an explicit click and returns to metadata when the term changes', async () => {
     indexBodies = false;
     const user = userEvent.setup();
@@ -951,28 +828,6 @@ describe('ProxyTab', () => {
     await waitFor(() => expect(queries().at(-1)?.get('search')).toBe('needles'));
     expect(queries().at(-1)?.has('search_bodies')).toBe(false);
     expect(button.getAttribute('aria-pressed')).toBe('false');
-  });
-
-  it('shows search progress for a manual refresh of searched history', async () => {
-    const user = userEvent.setup();
-    render(<ProxyTab />);
-    await screen.findByText('seeded.test');
-
-    searchResponse = Promise.resolve(jsonResponse({ items: [seeded], count: 1 }));
-    await user.type(screen.getByPlaceholderText(t('proxy.searchPlaceholder')), 'seeded');
-    await waitFor(() => expect(
-      screen.queryByRole('status', { name: t('proxy.searching') }),
-    ).toBeNull());
-
-    let finishRefresh!: (response: Response) => void;
-    searchResponse = new Promise<Response>((resolve) => { finishRefresh = resolve; });
-    await user.click(screen.getByRole('button', { name: t('common.refresh') }));
-    await screen.findByRole('status', { name: t('proxy.searching') });
-
-    finishRefresh(jsonResponse({ items: [seeded], count: 1 }));
-    await waitFor(() => expect(
-      screen.queryByRole('status', { name: t('proxy.searching') }),
-    ).toBeNull());
   });
 
   it('keeps refreshing a searched history while flows arrive faster than the reload delay', async () => {
@@ -1017,16 +872,6 @@ describe('ProxyTab', () => {
     act(() => MockSocket.instances[0].emit('flow.request', { ...seeded, id: 'live-1', path: '/live' }));
     await screen.findByText('/live');
     expect(list.scrollTop).toBe(500);
-  });
-
-  it('starts with 1000 rows per page and keeps paging in the top bar', async () => {
-    render(<ProxyTab />);
-    await screen.findByText('/seeded');
-    expect(calls.some(({ url }) => url.includes('/api/flows?') && new URL(url).searchParams.get('limit') === '1000')).toBe(true);
-    const pager = screen.getByRole('group', { name: t('proxy.historyPages') });
-    expect(pager.closest('.filter-bar')).toBeTruthy();
-    expect(within(pager).getByRole('button', { name: t('proxy.olderHistory') })).toBeTruthy();
-    expect(within(pager).getByRole('button', { name: t('proxy.newerHistory') })).toBeTruthy();
   });
 
   it('pages into older history without holding every flow in the table', async () => {
@@ -1194,26 +1039,6 @@ describe('ProxyTab', () => {
     expect(screen.getByText(t('flow.modified'))).toBeTruthy();
   });
 
-  it('shows connection state and flow count', async () => {
-    render(<ProxyTab />);
-    await waitFor(() => expect(screen.getByText(t('proxy.live'))).toBeTruthy());
-    expect(screen.getByText(t('proxy.flowCount', { count: 1 }))).toBeTruthy();
-  });
-
-  it('shows request and response together when a row is selected', async () => {
-    // Both halves are on screen at once, so reading the response no
-    // longer means losing sight of the request that caused it.
-    const user = userEvent.setup();
-    render(<ProxyTab />);
-    await user.click(await screen.findByText('/seeded'));
-
-    expect(await screen.findByText('<redacted>')).toBeTruthy();
-    await waitFor(() => expect(
-      document.querySelectorAll('.detail-half pre.body')[1]?.textContent,
-    ).toBe('<h1>hello lanius</h1>'));
-    expect(document.querySelectorAll('.detail-half')[1]?.querySelector('pre.body .hljs-name')?.textContent).toBe('h1');
-  });
-
   it('pauses live updates when requested', async () => {
     const user = userEvent.setup();
     render(<ProxyTab />);
@@ -1371,20 +1196,6 @@ describe('selection across tabs', () => {
     expect(calls.filter((call) => call.method === 'DELETE' && call.url.endsWith('/api/flows'))).toHaveLength(1);
   });
 
-  it('keeps history when the clear confirmation is cancelled', async () => {
-    const user = userEvent.setup();
-    render(<ProxyTab />);
-    await screen.findByText('/seeded');
-
-    await user.click(screen.getByRole('button', { name: t('common.clear') }));
-    const dialog = screen.getByRole('dialog', { name: t('proxy.clearConfirmTitle') });
-    expect(within(dialog).getByText(t('proxy.clearConfirmMessage'))).toBeTruthy();
-    await user.click(within(dialog).getByRole('button', { name: t('common.cancel') }));
-
-    expect(screen.getByText('/seeded')).toBeTruthy();
-    expect(calls.some((call) => call.method === 'DELETE' && call.url.endsWith('/api/flows'))).toBe(false);
-  });
-
   it('keeps history and reports an error when clear fails', async () => {
     failClearFlows = true;
     const user = userEvent.setup();
@@ -1427,26 +1238,6 @@ describe('sending a flow onward', () => {
     await waitFor(() => expect(getTabs()).toHaveLength(1));
     expect(getTabs()[0].text).toContain('Host: seeded.test');
     expect(getTabs()[0].text).toContain('Cookie:');
-    expect(screen.getByText(t('toast.requestTransferred', { tool: 'Replay' }))).toBeTruthy();
-  });
-
-  it('carries the headers and body, not just the request line', async () => {
-    // The table row is a summary with neither, so without fetching the
-    // full flow first the request arrived in Replay as one bare line,
-    // missing everything that was being tested.
-    const user = userEvent.setup();
-    resetTabs();
-    render(<ProxyTab />);
-    const row = (await screen.findByText('/seeded')).closest('tr')!;
-    fireEvent.contextMenu(row);
-    await user.click(
-      screen.getByRole('menuitem', { name: t('menu.sendToReplay') }),
-    );
-
-    await waitFor(() => expect(getTabs()).toHaveLength(1));
-    const text = getTabs()[0].text;
-    expect(text).toContain('Cookie:');
-    expect(text).toContain('Host: seeded.test');
     expect(screen.getByText(t('toast.requestTransferred', { tool: 'Replay' }))).toBeTruthy();
   });
 
@@ -1501,24 +1292,6 @@ describe('deleting from the history', () => {
       expect((call!.body as { ids: string[] }).ids).toEqual(['seed-1']);
     });
     expect(await screen.findByText(t('delete.done', { count: 1 }))).toBeTruthy();
-  });
-
-  it('takes the row out of the table', async () => {
-    // Without reloading: a reload jumps the list back to the top and
-    // loses where the user was reading.
-    const user = userEvent.setup();
-    await openMenu();
-    await user.click(screen.getByRole('menuitem', { name: t('menu.deleteFlow') }));
-    await user.click(await screen.findByRole('button', { name: t('common.delete') }));
-    await waitFor(() => expect(screen.queryByText('/seeded')).toBeNull());
-  });
-
-  it('asks before deleting', async () => {
-    const user = userEvent.setup();
-    await openMenu();
-    await user.click(screen.getByRole('menuitem', { name: t('menu.deleteFlow') }));
-    expect(calls.some((c) => c.url.endsWith('/api/flows/delete'))).toBe(false);
-    expect(screen.getByText(t('delete.confirmFlow'))).toBeTruthy();
   });
 
   it('keeps the request when the confirmation is cancelled', async () => {

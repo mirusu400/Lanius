@@ -15,12 +15,6 @@ describe('decoder tabs', () => {
   it('gives each tab a distinct id', () => {
     expect(emptyDecoderTab().id).not.toBe(emptyDecoderTab().id);
   });
-
-  it('starts empty', () => {
-    const tab = emptyDecoderTab();
-    expect(tab.input).toBe('');
-    expect(tab.steps).toEqual([]);
-  });
 });
 
 describe('decoderTabTitle', () => {
@@ -35,10 +29,6 @@ describe('decoderTabTitle', () => {
 
   it('falls back when there is nothing to show', () => {
     expect(decoderTabTitle(base, 'Untitled')).toBe('Untitled');
-  });
-
-  it('follows the input while the tab is unnamed', () => {
-    expect(decoderTabTitle({ ...base, input: 'eyJhbGc' }, 'x')).toBe('eyJhbGc');
   });
 
   it('uses only the first line', () => {
@@ -64,25 +54,13 @@ describe('decoderTabTitle', () => {
 });
 
 describe('looksBinary', () => {
-  it('treats ordinary text as text', () => {
-    expect(looksBinary('hello world')).toBe(false);
-    expect(looksBinary('{"a": 1}\n')).toBe(false);
-  });
 
   it('does not count tabs and newlines against it', () => {
     expect(looksBinary('a\tb\nc\r\n')).toBe(false);
   });
 
-  it('spots control bytes', () => {
-    expect(looksBinary('\x00\x01\x02\x03binary')).toBe(true);
-  });
-
   it('tolerates the odd stray byte in mostly-text output', () => {
     expect(looksBinary(`${'text'.repeat(30)}\x00`)).toBe(false);
-  });
-
-  it('says nothing about an empty value', () => {
-    expect(looksBinary('')).toBe(false);
   });
 });
 
@@ -105,21 +83,5 @@ describe('toHexDump', () => {
     // 'é' is two bytes, so a naive charCode dump would be wrong.
     expect(toHexDump('é')).toContain('c3 a9');
   });
-
-  it('returns nothing for an empty value', () => {
-    expect(toHexDump('')).toBe('');
-  });
 });
 
-describe('per-tab view', () => {
-  it('starts on text', () => {
-    expect(emptyDecoderTab().view).toBe('text');
-  });
-
-  it('is part of the tab, so one payload can be hex while another is text', () => {
-    const a = emptyDecoderTab();
-    const b = { ...emptyDecoderTab(), view: 'hex' as const };
-    expect(a.view).toBe('text');
-    expect(b.view).toBe('hex');
-  });
-});

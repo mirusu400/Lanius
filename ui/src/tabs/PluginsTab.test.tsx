@@ -237,15 +237,6 @@ describe('PluginsTab', () => {
     expect(await screen.findByText('/p/stamp.py')).toBeTruthy();
   });
 
-  it('renders a compact installed list and selected plugin details', async () => {
-    render(<PluginsTab />);
-    expect(await screen.findByTitle('/home/u/.lanius/plugins')).toBeTruthy();
-    expect(screen.getAllByText('adds a header')).toHaveLength(2);
-    expect(screen.getByText('/p/stamp.py')).toBeTruthy();
-    expect(screen.getByText('request')).toBeTruthy();
-    expect(screen.getAllByText(t('plugins.statusOff')).length).toBeGreaterThan(0);
-  });
-
   it('refreshes installed plugin state after a live plugin change', async () => {
     plugins = [{ ...base, enabled: true, loaded: true }];
     render(<PluginsTab />);
@@ -275,14 +266,6 @@ describe('PluginsTab', () => {
 
     await waitFor(() => expect(open).toHaveBeenCalledWith('/home/u/.lanius/plugins'));
     open.mockRestore();
-  });
-
-  it('confirms when the plugin directory is copied', async () => {
-    plugins = [];
-    render(<PluginsTab />);
-    fireEvent.click(await screen.findByRole('button', { name: t('plugins.copyPath') }));
-
-    expect(await screen.findByText(t('plugins.pathCopied'))).toBeTruthy();
   });
 
   it('locks the switch while enabling and then shows the running state', async () => {

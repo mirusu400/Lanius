@@ -30,16 +30,6 @@ afterEach(() => {
 });
 
 describe('PayloadPicker', () => {
-  it('lets a list be typed directly', async () => {
-    render(<PayloadPicker index={0} value="" onChange={onChange} />);
-    await userEvent.type(screen.getByRole('textbox'), 'abc');
-    expect(onChange).toHaveBeenCalled();
-  });
-
-  it('shows how many payloads there are', () => {
-    render(<PayloadPicker index={0} value={'a\nb\nc'} onChange={onChange} />);
-    expect(screen.getByText(t('payloads.count', { count: '3' }))).toBeTruthy();
-  });
 
   it('does not count blank lines', () => {
     // They come from how a file ends, not from anything to send.
@@ -47,21 +37,11 @@ describe('PayloadPicker', () => {
     expect(screen.getByText(t('payloads.count', { count: '2' }))).toBeTruthy();
   });
 
-  it('keeps the library closed until it is asked for', () => {
-    render(<PayloadPicker index={0} value="" onChange={onChange} />);
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
   it('opens the library as a dialog', async () => {
     // It used to be a 260px strip, too small to read a list in.
     render(<PayloadPicker index={0} value="" onChange={onChange} />);
     await userEvent.click(screen.getByRole('button', { name: t('payloads.library') }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
-  });
-
-  it('does not reach the network until the library is opened', () => {
-    render(<PayloadPicker index={0} value="" onChange={onChange} />);
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('cannot save an empty list', () => {

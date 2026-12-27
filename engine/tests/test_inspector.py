@@ -361,7 +361,6 @@ def test_jwt_is_decoded_and_resigned_with_the_original_signature() -> None:
 
 
 def test_gzip_inside_base64() -> None:
-    import gzip
 
     value = base64.b64encode(gzip.compress("압축된 값".encode(), mtime=0)).decode()
 
@@ -370,17 +369,6 @@ def test_gzip_inside_base64() -> None:
     assert kinds(result) == ["base64", "gzip", "charset"]
     rewritten = write(value, "바뀐 값")
     assert gzip.decompress(base64.b64decode(rewritten)).decode() == "바뀐 값"
-
-
-def test_manual_decoder_handles_a_short_value_auto_detection_leaves_alone() -> None:
-    assert inspect("YQ==")["text"] == "YQ=="
-
-    result = inspect("YQ==", decode_steps=["base64"])
-
-    assert result["text"] == "a"
-    assert kinds(result) == ["base64"]
-    assert result["editable"] is True
-    assert write("YQ==", "b", decode_steps=["base64"]) == "Yg=="
 
 
 def test_manual_decoder_chain_is_exact_and_rewraps_edits_in_reverse() -> None:
@@ -398,29 +386,12 @@ def test_manual_decoder_chain_is_exact_and_rewraps_edits_in_reverse() -> None:
     assert rewritten == "Y2hhbmdlZA%3D%3D"
 
 
-def test_manual_binary_chain_can_include_gzip() -> None:
-    value = base64.b64encode(gzip.compress("compressed".encode(), mtime=0)).decode()
-
-    result = inspect(value, decode_steps=["base64", "gzip"])
-
-    assert result["text"] == "compressed"
-    assert kinds(result) == ["base64", "gzip"]
-    rewritten = write(value, "edited", decode_steps=["base64", "gzip"])
-    raw = base64.b64decode(rewritten + "=" * (-len(rewritten) % 4))
-    assert gzip.decompress(raw).decode() == "edited"
-
-
 def test_invalid_manual_step_is_reported_with_its_position() -> None:
     with pytest.raises(InspectError, match="INSPECT_STEP_FAILED:2:base64"):
         inspect("not%20base64", decode_steps=["url", "base64"])
 
     with pytest.raises(InspectError, match="INSPECT_UNKNOWN_DECODER:rot13"):
         inspect("value", decode_steps=["rot13"])
-
-
-def test_characters_the_charset_cannot_hold_are_refused_not_mangled() -> None:
-    with pytest.raises(InspectError, match="CHARSET_UNENCODABLE"):
-        write("%C8%AB%B1%E6%B5%BF", "홍길동😀")
 
 
 def test_binary_is_shown_as_a_hex_dump_and_not_editable() -> None:

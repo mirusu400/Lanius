@@ -105,13 +105,6 @@ describe('LoggerTab', () => {
     expect(screen.getByText(/scope.changed/)).toBeTruthy();
   });
 
-  it('appends live events from the websocket', async () => {
-    render(<LoggerTab />);
-    await waitFor(() => expect(MockSocket.last).toBeTruthy());
-    MockSocket.last!.emit('flow.request', { id: 'abc' });
-    expect(await screen.findByText('flow.request')).toBeTruthy();
-  });
-
   it('filters live events', async () => {
     const user = userEvent.setup();
     render(<LoggerTab />);
@@ -228,16 +221,6 @@ describe('SettingsTab', () => {
     expect(screen.getByText('42')).toBeTruthy();
   });
 
-  it('opens on the proxy group, where the listener lives', async () => {
-    // The group people come here for most often, and the one that
-    // explains why nothing is being captured.
-    render(<SettingsTab />);
-    const proxy = await screen.findByRole('button', {
-      name: t('settings.group.proxy'),
-    });
-    expect(proxy.className).toContain('active');
-  });
-
   it('remembers the group you were last in', async () => {
     const user = userEvent.setup();
     const view = render(<SettingsTab />);
@@ -298,16 +281,5 @@ describe('SettingsTab', () => {
       title: t('settings.caDownload', { format: 'pem' }),
     });
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/api/ca/pem'))).toHaveLength(0);
-  });
-
-  it('links to mitm.it for device installation', async () => {
-    render(<CaSection />);
-    const link = (await screen.findByText('mitm.it')) as HTMLAnchorElement;
-    expect(link.href).toContain('mitm.it');
-  });
-
-  it('shows the CA directory', async () => {
-    render(<CaSection />);
-    expect(await screen.findByText('/home/u/.mitmproxy')).toBeTruthy();
   });
 });

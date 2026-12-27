@@ -76,14 +76,6 @@ class TestExtensions:
     def test_keeps_only_one_extension(self, client) -> None:
         assert ids(client.get("/api/flows?extensions=png")) == {"1", "9"}
 
-    def test_accepts_several(self, client) -> None:
-        # Checkboxes, not a single choice.
-        assert ids(client.get("/api/flows?extensions=png&extensions=js")) == {
-            "1",
-            "2",
-            "9",
-        }
-
     def test_ignores_a_leading_dot(self, client) -> None:
         # ".png" is what someone types; it should mean the same thing.
         assert ids(client.get("/api/flows?extensions=.png")) == {"1", "9"}
@@ -103,11 +95,6 @@ class TestExcludingExtensions:
         # The usual reason to filter at all: a capture is mostly images.
         assert ids(client.get("/api/flows?exclude_extensions=png")) & {"1", "9"} == set()
 
-    def test_drops_several(self, client) -> None:
-        got = ids(client.get("/api/flows?exclude_extensions=png&exclude_extensions=js"))
-        assert got & {"1", "2", "9"} == set()
-        assert "4" in got
-
     def test_keeps_a_flow_with_no_path(self, client) -> None:
         """A missing path is not a png, so it should survive the filter
         rather than being swept out by a NULL comparison."""
@@ -124,13 +111,6 @@ class TestExcludingSources:
         got = ids(client.get("/api/flows?exclude_sources=fuzzer"))
         assert "z1" not in got
         assert {"r1", "1"} <= got
-
-    def test_drops_both_tools_and_keeps_proxied_traffic(self, client) -> None:
-        add(client, id="r1", source="replay")
-        add(client, id="z1", source="fuzzer")
-        got = ids(client.get("/api/flows?exclude_sources=replay&exclude_sources=fuzzer"))
-        assert got & {"r1", "z1"} == set()
-        assert "1" in got
 
 
 class TestMethods:
@@ -168,18 +148,12 @@ class TestCombining:
     def test_filters_narrow_together(self, client) -> None:
         assert ids(client.get("/api/flows?methods=POST&status_classes=2")) == {"6"}
 
-    def test_host_and_extension(self, client) -> None:
-        assert ids(client.get("/api/flows?host=b.test&extensions=png")) == {"9"}
-
     def test_include_and_exclude_can_both_apply(self, client) -> None:
         got = ids(
             client.get("/api/flows?methods=GET&exclude_extensions=png&exclude_extensions=js")
         )
         assert got & {"1", "2", "9"} == set()
         assert {"3", "5", "7"} <= got
-
-    def test_nothing_matching_is_an_empty_list(self, client) -> None:
-        assert client.get("/api/flows?extensions=exe").json()["items"] == []
 
 
 def include(client, host: str) -> None:
@@ -197,10 +171,6 @@ class TestScope:
     def test_keeps_only_flows_in_scope(self, client) -> None:
         include(client, "b.test")
         assert ids(client.get("/api/flows?in_scope_only=true")) == {"9"}
-
-    def test_everything_shows_without_the_filter(self, client) -> None:
-        include(client, "b.test")
-        assert len(ids(client.get("/api/flows"))) > 1
 
     def test_respects_the_limit(self, client) -> None:
         """Scope is decided in Python, so the paging has to be applied

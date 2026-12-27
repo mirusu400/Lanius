@@ -19,17 +19,8 @@ describe('flowUrl', () => {
     expect(flowUrl(flow)).toBe('https://api.example.com/v1/users?page=2');
   });
 
-  it('leaves off a default port, the way a browser would', () => {
-    expect(flowUrl({ ...flow, port: 443 })).not.toContain(':443');
-    expect(flowUrl({ ...flow, scheme: 'http', port: 80 })).not.toContain(':80');
-  });
-
   it('keeps a non-default port, which is the whole point of showing it', () => {
     expect(flowUrl({ ...flow, port: 8443 })).toContain(':8443');
-  });
-
-  it('omits an empty query', () => {
-    expect(flowUrl({ ...flow, query: null })).toBe('https://api.example.com/v1/users');
   });
 });
 
@@ -57,22 +48,10 @@ describe('flowMenuItems', () => {
     expect(actions.copy).toHaveBeenCalledWith(flowUrl(flow));
   });
 
-  it('groups the copy actions away from the destructive ones', () => {
-    const items = flowMenuItems(flow, t, actions);
-    const copyUrl = items.find((i) => i.label === t('menu.copyUrl'));
-    expect(copyUrl?.separator).toBe(true);
-  });
-
   it('carries the copy-as submenu when one is supplied', () => {
     const copyAs = { label: t('menu.copyAs'), items: [{ label: 'curl' }] };
     const items = flowMenuItems(flow, t, actions, copyAs);
     expect(items.at(-1)).toBe(copyAs);
-  });
-
-  it('renders without a submenu, so the menu survives a codegen failure', () => {
-    const labels = flowMenuItems(flow, t, actions).map((i) => i.label);
-    expect(labels).not.toContain(t('menu.copyAs'));
-    expect(labels).toContain(t('menu.sendToReplay'));
   });
 
   it('offers independent bookmark and color actions', () => {

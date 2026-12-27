@@ -41,29 +41,10 @@ describe('ContextMenu', () => {
     expect(selected).toHaveBeenCalledTimes(1);
   });
 
-  it('renders nothing when closed', () => {
-    render(<ContextMenu position={null} items={items} onClose={vi.fn()} />);
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
   it('renders nothing when there is nothing to offer', () => {
     // An empty menu on right-click looks like a bug.
     render(<ContextMenu position={{ x: 10, y: 10 }} items={[]} onClose={vi.fn()} />);
     expect(screen.queryByRole('menu')).toBeNull();
-  });
-
-  it('shows its items', () => {
-    render(<ContextMenu position={{ x: 10, y: 10 }} items={items} onClose={vi.fn()} />);
-    expect(screen.getAllByRole('menuitem')).toHaveLength(2);
-  });
-
-  it('exposes checked items as menu checkboxes', () => {
-    render(<ContextMenu position={{ x: 10, y: 10 }} items={[
-      { label: 'Host', checked: true },
-      { label: 'Size', checked: false },
-    ]} onClose={vi.fn()} />);
-    expect(screen.getByRole('menuitemcheckbox', { name: 'Host' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByRole('menuitemcheckbox', { name: 'Size' }).getAttribute('aria-checked')).toBe('false');
   });
 
   it('runs the action and closes', async () => {

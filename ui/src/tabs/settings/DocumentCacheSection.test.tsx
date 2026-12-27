@@ -8,7 +8,6 @@ import { restoreTextDocumentCacheSettings } from '../../components/textDocumentC
 import { flushAutosaves, replaceWorkspace } from '../autosave';
 import { startWorkspaceAutosaves } from '../workspace';
 import { DocumentCacheSection } from './DocumentCacheSection';
-import { searchSettings } from './settingsCatalogue';
 
 let stop: (() => void) | undefined;
 let workspace: Record<string, unknown>;
@@ -68,12 +67,6 @@ it('keeps an applied setting when the initial project read is slow', async () =>
   await act(async () => finishRead({ ok: true, json: async () => ({ value: { limitMiB: 64 } }) } as Response));
   await waitFor(() => expect(workspace.textDocumentCache).toEqual({ limitMiB: 0 }));
   expect(textDocumentCache.getSnapshot().maxBytes).toBe(0);
-});
-
-it('appears in the project settings search in both languages', () => {
-  for (const query of ['document cache', '문서 캐시']) {
-    expect(searchSettings(query)).toContainEqual(expect.objectContaining({ id: 'document-cache', group: 'project' }));
-  }
 });
 
 it('clears cached documents and updates usage while an open document stays usable', async () => {

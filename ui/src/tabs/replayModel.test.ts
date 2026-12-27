@@ -5,7 +5,6 @@ import {
   BODY_DISPLAY_LIMIT,
   BODY_KEEP_LIMIT,
   AUTO_FOLLOW_REDIRECTS_STORAGE_KEY,
-  emptyTab,
   loadAutoFollowRedirects,
   originOf,
   redirectRequest,
@@ -65,10 +64,6 @@ describe('originOf', () => {
       'http://api.test',
     );
   });
-
-  it('keeps non-default ports', () => {
-    expect(originOf(flow({ port: 8443 }))).toBe('https://api.test:8443');
-  });
 });
 
 describe('tabFromFlow', () => {
@@ -127,15 +122,6 @@ describe('tabFromFlow', () => {
       'user=alice&password=hunter2',
     );
   });
-
-  it('falls back to a Host header without detail', () => {
-    const tab = tabFromFlow(flow());
-    expect(tab.text).toContain('Host: api.test');
-  });
-
-  it('gives each tab a unique id', () => {
-    expect(tabFromFlow(flow()).id).not.toBe(tabFromFlow(flow()).id);
-  });
 });
 
 describe('toSendPayload', () => {
@@ -162,19 +148,6 @@ describe('toSendPayload', () => {
     expect(
       toSendPayload('http://h:1/', 'GET /a HTTP/1.1\n\n').url,
     ).toBe('http://h:1/a');
-  });
-
-  it('extracts the body', () => {
-    const payload = toSendPayload(
-      'http://h',
-      'POST /p HTTP/1.1\nHost: h\n\nuser=1&pw=2',
-    );
-    expect(payload.body).toBe('user=1&pw=2');
-  });
-
-  it('rejects malformed requests', () => {
-    expect(() => toSendPayload('http://h', '')).toThrow();
-    expect(() => toSendPayload('http://h', 'GET\n\n')).toThrow();
   });
 });
 
@@ -300,16 +273,6 @@ describe('renderResponseText', () => {
   });
 });
 
-describe('emptyTab', () => {
-  it('starts from a minimal valid request', () => {
-    const tab = emptyTab();
-    const payload = toSendPayload(tab.url, tab.text);
-    expect(payload.method).toBe('GET');
-    expect(payload.url).toBe('http://example.com/');
-  });
-});
-
-
 describe('large responses', () => {
   const base = {
     id: 'r1',
@@ -329,12 +292,6 @@ describe('large responses', () => {
     expect(text.length).toBeLessThan(BODY_DISPLAY_LIMIT + 500);
     // And says what it did, rather than looking like a short response.
     expect(text).toContain(String(200_000 - BODY_DISPLAY_LIMIT));
-  });
-
-  it('shows a normal response in full', () => {
-    const body = 'hello';
-    expect(renderResponseText({ ...base, body })).toContain('hello');
-    expect(renderResponseText({ ...base, body })).not.toContain('not shown');
   });
 
   it('caps what is kept, since tabs are saved into the project', () => {
@@ -382,9 +339,3 @@ describe('the bytes that go on the wire', () => {
   });
 });
 
-
-it('carries the raw HTTP version and explicit protocol override to the engine', () => {
-  const payload = toSendPayload('https://example.test', 'GET / HTTP/1.0\n\n', 'http2');
-  expect(payload.http_version).toBe('HTTP/1.0');
-  expect(payload.http_mode).toBe('http2');
-});

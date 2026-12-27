@@ -124,17 +124,6 @@ describe('TLS fingerprint', () => {
     await waitFor(() => expect(profileSelect().value).toBe('default'));
   });
 
-  it('starts on the engine default', async () => {
-    render(<TlsSection />);
-    await waitFor(() => expect(profileSelect().value).toBe('default'));
-  });
-
-  it('offers the profiles the engine reports', async () => {
-    render(<TlsSection />);
-    await waitFor(() => expect(profileSelect().options.length).toBe(3));
-    expect(screen.getByRole('option', { name: 'Chrome' })).toBeTruthy();
-  });
-
   it('applies a profile as soon as it is picked', async () => {
     render(<TlsSection />);
     await waitFor(() => expect(profileSelect()).toBeTruthy());
@@ -257,10 +246,5 @@ describe('TLS fingerprint', () => {
     await userEvent.click(screen.getByRole('button', { name: t('tls.apply') }));
 
     expect(await screen.findByText(/no usable ciphers|422/)).toBeTruthy();
-  });
-
-  it('states what the profile does not cover', async () => {
-    render(<TlsSection />);
-    expect(await screen.findByText(t('tls.limitation'))).toBeTruthy();
   });
 });

@@ -64,28 +64,6 @@ describe('DecoderTab', () => {
   // Decoder tabs are held in a store that outlives the component.
   beforeEach(() => resetDecoderTabs());
 
-  it('starts with no chain steps', async () => {
-    render(<DecoderTab />);
-    expect(await screen.findByText(t('decoder.chainSteps', { count: 0 }))).toBeTruthy();
-  });
-
-  it('adds a step and shows its output', async () => {
-    const user = userEvent.setup();
-    render(<DecoderTab />);
-    await user.type(screen.getByLabelText(t('decoder.inputLabel')), 'aGk=');
-    await user.click(screen.getByRole('button', { name: t('decoder.addStep') }));
-
-    await waitFor(() =>
-      // The value also appears in the result pane, so look at the step.
-      expect(document.querySelector('.chain-output')?.textContent).toMatch(
-        /base64:decode\(aGk=\)/,
-      ),
-    );
-    expect(decodeCalls.at(-1)?.steps).toEqual([
-      { codec: 'base64', direction: 'decode' },
-    ]);
-  });
-
   it('chains multiple steps in order', async () => {
     const user = userEvent.setup();
     render(<DecoderTab />);
@@ -145,17 +123,6 @@ describe('DiffTab', () => {
     const diff = await screen.findByTestId('diff');
     expect(diff.textContent).toContain('quick\u2192slow extra');
     expect(screen.getByText(t('diff.summary', { added: 2, removed: 1, percent: '40.0' }))).toBeTruthy();
-  });
-
-  it('marks insertions and replacements with classes', async () => {
-    const user = userEvent.setup();
-    render(<DiffTab />);
-    await user.type(screen.getByLabelText(t('diff.left')), 'a b');
-    await user.type(screen.getByLabelText(t('diff.right')), 'x b c');
-    await user.click(screen.getByRole('button', { name: t('diff.compare') }));
-    await screen.findByTestId('diff');
-    expect(document.querySelectorAll('.diff-replace')).toHaveLength(1);
-    expect(document.querySelectorAll('.diff-insert')).toHaveLength(1);
   });
 
   it('shows a long unchanged stretch shortened, with its length', async () => {

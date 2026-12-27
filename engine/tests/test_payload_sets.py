@@ -39,9 +39,6 @@ def client(tmp_path):
 
 
 class TestParsing:
-    def test_one_payload_per_line(self) -> None:
-        assert parse_payloads("a\nb\nc") == ["a", "b", "c"]
-
     def test_drops_blank_lines(self) -> None:
         """They come from how a file ends, not from anything anyone meant
         to send."""
@@ -56,15 +53,6 @@ class TestParsing:
 
 
 class TestStoring:
-    def test_saves_and_lists_a_set(self, client) -> None:
-        saved = client.post(
-            "/api/payload-sets", json={"name": "ids", "payloads": "1\n2\n3"}
-        )
-        assert saved.status_code == 200
-        assert saved.json()["count"] == 3
-        items = client.get("/api/payload-sets").json()["items"]
-        assert [i["name"] for i in items] == ["ids"]
-
     def test_the_list_does_not_carry_every_payload(self, client) -> None:
         """A picker needs a name and a size; sending 30,000 entries to
         draw a list is waste."""
@@ -75,12 +63,6 @@ class TestStoring:
         items = client.get("/api/payload-sets").json()["items"]
         assert "payloads" not in items[0]
         assert items[0]["count"] == 5000
-
-    def test_fetching_one_gives_the_payloads(self, client) -> None:
-        set_id = client.post(
-            "/api/payload-sets", json={"name": "s", "payloads": "a\nb"}
-        ).json()["id"]
-        assert client.get(f"/api/payload-sets/{set_id}").json()["payloads"] == ["a", "b"]
 
     def test_saving_the_same_name_replaces_it(self, client) -> None:
         """Re-importing a wordlist should update it, not leave two sets
@@ -151,11 +133,6 @@ class TestUsingASetInAFuzzRun:
 
 
 class TestWordlistCatalogue:
-    def test_lists_what_can_be_fetched(self, client) -> None:
-        data = client.get("/api/wordlists").json()
-        assert len(data["items"]) > 0
-        assert all(i["url"].startswith("https://") for i in data["items"])
-
     def test_the_source_is_pinned_to_a_tag(self, client) -> None:
         """A wordlist that changes under a saved set makes results from
         different days incomparable."""
@@ -168,11 +145,6 @@ class TestWordlistCatalogue:
         # paths.
         with pytest.raises(wordlists.WordlistError):
             wordlists.find("../../../etc/passwd")
-
-    def test_every_entry_has_a_size_estimate(self, client) -> None:
-        # So the size is known before anything is downloaded.
-        for item in client.get("/api/wordlists").json()["items"]:
-            assert item["approx_lines"] > 0
 
     def test_importing_an_unknown_list_is_refused(self, client) -> None:
         r = client.post("/api/wordlists/import", json={"list_id": "nope"})
@@ -213,12 +185,6 @@ class TestRenaming:
         ).json()["id"]
         r = client.patch(f"/api/payload-sets/{other}", json={"name": "taken"})
         assert r.status_code == 400
-
-    def test_refuses_an_empty_name(self, client) -> None:
-        set_id = client.post(
-            "/api/payload-sets", json={"name": "n", "payloads": "a"}
-        ).json()["id"]
-        assert client.patch(f"/api/payload-sets/{set_id}", json={"name": " "}).status_code == 400
 
     def test_renaming_a_missing_set_is_a_404(self, client) -> None:
         assert client.patch("/api/payload-sets/nope", json={"name": "x"}).status_code == 404

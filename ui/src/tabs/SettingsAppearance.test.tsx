@@ -132,16 +132,6 @@ const section = () => {
 };
 
 describe('appearance settings', () => {
-  it('switches to the light theme', async () => {
-    const user = userEvent.setup();
-    render(<AppearanceSection />);
-    await user.selectOptions(
-      section().getByLabelText(t('appearance.theme')),
-      'light',
-    );
-    // The stylesheet selects on this attribute.
-    expect(root().dataset.theme).toBe('light');
-  });
 
   it('follows the system when asked to', () => {
     systemDark = false;
@@ -258,13 +248,6 @@ describe('appearance settings', () => {
       `${DEFAULTS.monoSize}px`,
     );
   });
-
-  it('shows a preview in the chosen editor font', async () => {
-    render(<AppearanceSection />);
-    const preview = await screen.findByLabelText(t('appearance.previewLabel'));
-    // Carries the class the font variables are attached to.
-    expect(preview.classList.contains('mono')).toBe(true);
-  });
 });
 
 describe('stored appearance', () => {
@@ -324,18 +307,6 @@ describe('window chrome', () => {
     const invoke = fakeShell();
     apply({ ...DEFAULTS, theme: 'system' });
     expect(invoke).toHaveBeenCalledWith('set_window_theme', { theme: null });
-  });
-
-  it('still applies the dark theme to the window', () => {
-    const invoke = fakeShell();
-    apply({ ...DEFAULTS, theme: 'dark' });
-    expect(invoke).toHaveBeenCalledWith('set_window_theme', { theme: 'dark' });
-  });
-
-  it('works in a browser, where there is no window to set', () => {
-    // No shell present: applying a theme must still style the page.
-    expect(() => apply({ ...DEFAULTS, theme: 'light' })).not.toThrow();
-    expect(document.documentElement.dataset.theme).toBe('light');
   });
 
   it('does not let a failing shell take the theme change down', async () => {

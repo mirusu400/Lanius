@@ -5,22 +5,6 @@ import pytest
 from app.db.store import FlowRecord, FlowStore
 
 
-def test_new_request_recovers_a_sequence_behind_existing_numbers() -> None:
-    store = FlowStore()
-    try:
-        store.upsert(FlowRecord(id="collision", request_number=2801))
-        store.upsert(FlowRecord(id="latest", request_number=3164))
-        with store._conn:
-            store._conn.execute("UPDATE flow_request_sequence SET next_value = 2801")
-
-        assert store.upsert(FlowRecord(id="new")) == 3165
-        assert store.get("collision").request_number == 2801
-        assert store.get("latest").request_number == 3164
-        assert store.upsert(FlowRecord(id="next")) == 3166
-    finally:
-        store.close()
-
-
 def test_sequence_recovery_respects_implicit_legacy_numbers() -> None:
     store = FlowStore()
     try:

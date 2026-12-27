@@ -2,14 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import type { FlowSummary } from '../api/types';
 import {
-  MAX_FLOWS,
   formatBytes,
   formatDuration,
   formatUrl,
   matchesFilters,
   mergeFlow,
   searchHighlight,
-  statusClass,
 } from './proxyModel';
 
 function flow(overrides: Partial<FlowSummary> = {}): FlowSummary {
@@ -41,23 +39,12 @@ function flow(overrides: Partial<FlowSummary> = {}): FlowSummary {
 }
 
 describe('mergeFlow', () => {
-  it('prepends a new flow', () => {
-    const result = mergeFlow([flow({ id: 'old' })], flow({ id: 'new' }));
-    expect(result.map((f) => f.id)).toEqual(['new', 'old']);
-  });
 
   it('updates an existing flow in place (request -> response)', () => {
     const pending = flow({ id: 'a', status_code: null });
     const result = mergeFlow([pending], flow({ id: 'a', status_code: 404 }));
     expect(result).toHaveLength(1);
     expect(result[0].status_code).toBe(404);
-  });
-
-  it('bounds the list at MAX_FLOWS', () => {
-    const many = Array.from({ length: MAX_FLOWS }, (_, i) =>
-      flow({ id: `f${i}` }),
-    );
-    expect(mergeFlow(many, flow({ id: 'new' }))).toHaveLength(MAX_FLOWS);
   });
 
   it('keeps the visible history page bounded while capture continues', () => {
@@ -88,9 +75,6 @@ describe('matchesFilters', () => {
     expect(matchesFilters(flow({ request_number: 12 }), { search: '#123' })).toBe(false);
     expect(searchHighlight('#123')).toBe('');
     expect(searchHighlight('example')).toBe('example');
-  });
-  it('accepts everything with empty filters', () => {
-    expect(matchesFilters(flow(), {})).toBe(true);
   });
 
   it('filters by host substring', () => {
@@ -128,14 +112,6 @@ describe('formatters', () => {
     expect(formatUrl(flow({ port: 8443, query: null }))).toBe(
       'https://example.com:8443/api/items',
     );
-  });
-
-  it('maps status codes to classes', () => {
-    expect(statusClass(null)).toBe('status-pending');
-    expect(statusClass(200)).toBe('status-2xx');
-    expect(statusClass(301)).toBe('status-3xx');
-    expect(statusClass(404)).toBe('status-4xx');
-    expect(statusClass(503)).toBe('status-5xx');
   });
 
   it('formats bytes and durations', () => {

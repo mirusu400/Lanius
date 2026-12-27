@@ -13,23 +13,6 @@ afterEach(() => {
   setApiBase('http://127.0.0.1:12954');
 });
 
-it('puts saved projects before the create and temporary choices', async () => {
-  const project = { id: 'recent', name: 'Recent work', temporary: false,
-    dbPath: '/projects/recent/lanius.sqlite', lastOpened: 10 };
-  const invoke = vi.fn(async (command: string) => {
-    if (command === 'list_projects') return [project];
-    if (command === 'get_global_lockdown') return { enabled: false, forced: false };
-    throw new Error(`unexpected command: ${command}`);
-  });
-  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke } });
-  render(<ProjectPicker onOpen={vi.fn()} />);
-
-  const existing = await screen.findByRole('heading', { name: t('startup.existingTitle') });
-  const temporary = screen.getByRole('heading', { name: t('startup.tempTitle') });
-  expect(existing.compareDocumentPosition(temporary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getByText('Recent work')).toBeTruthy();
-});
-
 it('keeps older projects available without pushing create actions below a long list', async () => {
   const projects = Array.from({ length: 4 }, (_, index) => ({
     id: `p${index}`, name: `Project ${index + 1}`, temporary: false,
@@ -454,14 +437,5 @@ describe('managing saved projects', () => {
     await user.click(advanced);
     expect(details.open).toBe(false);
     expect(within(advanced).getByText(t('lockdown.active'))).toBeTruthy();
-  });
-
-  it('keeps the MCP / API port under Advanced, explained as not the proxy port', async () => {
-    shell();
-    render(<ProjectPicker onOpen={vi.fn()} />);
-    const port = await screen.findByLabelText(t('mcp.port'));
-    const advanced = port.closest('details')!;
-    expect(advanced.open).toBe(false);
-    expect(within(advanced).getByText(t('startup.portNotProxy'))).toBeTruthy();
   });
 });

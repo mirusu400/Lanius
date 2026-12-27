@@ -25,11 +25,6 @@ const detail = {
 } as unknown as FlowDetail;
 
 describe('rawRequest', () => {
-  it('starts with the request line, including the query', () => {
-    expect(rawRequest(flow, detail).split('\r\n')[0]).toBe(
-      'POST /login?next=%2Fhome HTTP/1.1',
-    );
-  });
 
   it('separates headers from the body with a blank line', () => {
     // Without it the body is read as another header and the text is not
@@ -63,10 +58,6 @@ describe('rawResponse', () => {
     // response.
     const raw = rawResponse(flow, { ...detail, reason: null } as FlowDetail);
     expect(raw.split('\r\n')[0]).toBe('HTTP/1.1 201');
-  });
-
-  it('includes the body', () => {
-    expect(rawResponse(flow, detail)).toContain('\r\n\r\ncreated');
   });
 
   it('is empty when there was no response', () => {

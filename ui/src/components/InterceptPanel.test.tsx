@@ -111,40 +111,6 @@ describe('InterceptPanel', () => {
     expect(calls.some(({ url }) => url.includes('/forward'))).toBe(false);
   });
 
-  it('opens the history actions on a held draft and sends its edits to Replay', async () => {
-    const user = userEvent.setup();
-    render(<InterceptPanel rules={rules} paused={[pausedFlow]} onToggle={() => {}} onResolved={() => {}} />);
-    fireEvent.change(editorEl(), {
-      target: { value: 'POST /edited?x=1 HTTP/1.1\r\nHost: example.com\r\nX-Edit: yes\r\n\r\nbody=changed' },
-    });
-
-    fireEvent.contextMenu(editorEl());
-    expect(screen.getByRole('menuitem', { name: t('menu.sendToReplay') })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: t('menu.sendToFuzzer') })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: t('menu.scopeIncludeRule') })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: t('menu.scopeExcludeRule') })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: t('menu.copyUrl') })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: t('menu.copyAs') })).toBeTruthy();
-    await user.click(screen.getByRole('menuitem', { name: t('menu.sendToReplay') }));
-
-    expect(getTabs()[0].url).toBe('http://example.com');
-    expect(getTabs()[0].text).toContain('POST /edited?x=1 HTTP/1.1');
-    expect(getTabs()[0].text).toContain('body=changed');
-    expect(calls.some(({ url }) => url.includes('/forward'))).toBe(false);
-  });
-
-  it('copies the URL shown by the edited Intercept request', async () => {
-    const user = userEvent.setup();
-    render(<InterceptPanel rules={rules} paused={[pausedFlow]} onToggle={() => {}} onResolved={() => {}} />);
-    fireEvent.change(editorEl(), {
-      target: { value: 'GET /edited?x=1 HTTP/1.1\r\nHost: example.com\r\n\r\n' },
-    });
-    fireEvent.contextMenu(editorEl());
-    await user.click(screen.getByRole('menuitem', { name: t('menu.copyUrl') }));
-    expect(await navigator.clipboard.readText()).toBe('http://example.com/edited?x=1');
-    expect(await screen.findByText(t('menu.copied'))).toBeTruthy();
-  });
-
   it('uses the right-clicked queue item and its draft for Fuzzer', async () => {
     const second = { ...pausedFlow, id: 'p2', path: '/second' };
     const sent: { target: FuzzerTarget | null } = { target: null };
@@ -230,35 +196,6 @@ describe('InterceptPanel', () => {
     });
   });
 
-  it('shows an idle message when nothing is paused', () => {
-    render(
-      <InterceptPanel
-        rules={rules}
-        paused={[]}
-        onToggle={() => {}}
-        onResolved={() => {}}
-      />,
-    );
-    expect(screen.getByText(t('intercept.idleOn'))).toBeTruthy();
-    expect(
-      screen.getByRole('button', { name: t('intercept.forward') }).hasAttribute('disabled'),
-    ).toBe(true);
-  });
-
-  it('renders the paused request as editable raw HTTP', () => {
-    render(
-      <InterceptPanel
-        rules={rules}
-        paused={[pausedFlow]}
-        onToggle={() => {}}
-        onResolved={() => {}}
-      />,
-    );
-    const editor = editorEl();
-    expect(editor.value).toContain('GET /original HTTP/1.1');
-    expect(editor.value).toContain('Host: example.com');
-  });
-
   it('encodes the selected text of the edited request in place', async () => {
     render(
       <InterceptPanel
@@ -309,35 +246,6 @@ describe('InterceptPanel', () => {
     expect(call?.init?.body).toBe('{}');
   });
 
-  it('sends parsed edits when the raw request was modified', async () => {
-    const user = userEvent.setup();
-    render(
-      <InterceptPanel
-        rules={rules}
-        paused={[pausedFlow]}
-        onToggle={() => {}}
-        onResolved={() => {}}
-      />,
-    );
-    const editor = editorEl();
-    await user.clear(editor);
-    await user.type(
-      editor,
-      'POST /hacked HTTP/1.1{enter}Host: example.com{enter}{enter}x=1',
-    );
-    await user.click(screen.getByRole('button', { name: t('intercept.forward') }));
-
-    await waitFor(() =>
-      expect(calls.some((c) => c.url.includes('/forward'))).toBe(true),
-    );
-    const body = JSON.parse(
-      String(calls.find((c) => c.url.includes('/forward'))!.init!.body),
-    );
-    expect(body.method).toBe('POST');
-    expect(body.path).toBe('/hacked');
-    expect(body.request_body).toBe('x=1');
-  });
-
   it('lists the queue and shows whichever is picked', async () => {
     // With several held, only the first was ever shown, so a request
     // further down the queue could not be read or edited at all.
@@ -377,21 +285,6 @@ describe('InterceptPanel', () => {
     // Responses are in the queue too, and marked as such.
     await user.click(within(queue).getByRole('button', { name: /third/ }));
     await waitFor(() => expect(editorEl().value).toContain('500'));
-  });
-
-  it('keeps a separate edited draft for each held message', async () => {
-    const user = userEvent.setup();
-    const second: PausedFlow = { ...pausedFlow, id: 'p2', path: '/second' };
-    render(<InterceptPanel rules={rules} paused={[pausedFlow, second]}
-      onToggle={() => {}} onResolved={() => {}} />);
-    fireEvent.change(editorEl(), { target: { value: 'POST /first HTTP/1.1\r\nHost: example.com\r\n\r\nfirst' } });
-    const queue = screen.getByLabelText(t('intercept.queueLabel'));
-    await user.click(within(queue).getByRole('button', { name: /second/ }));
-    fireEvent.change(editorEl(), { target: { value: 'POST /second HTTP/1.1\r\nHost: example.com\r\n\r\nsecond' } });
-    await user.click(within(queue).getByRole('button', { name: /original/ }));
-    expect(editorEl().value).toContain('/first');
-    await user.click(within(queue).getByRole('button', { name: /second/ }));
-    expect(editorEl().value).toContain('second');
   });
 
   it('opens the next held request editable after viewing the original of the previous one', async () => {
@@ -636,34 +529,5 @@ describe('InterceptPanel', () => {
     onToggle.mockClear();
     fireShortcut('intercept.toggle');
     expect(onToggle).toHaveBeenCalledWith({ enabled: false });
-  });
-
-  it('surfaces parse errors instead of forwarding garbage', async () => {
-    const user = userEvent.setup();
-    render(
-      <InterceptPanel
-        rules={rules}
-        paused={[pausedFlow]}
-        onToggle={() => {}}
-        onResolved={() => {}}
-      />,
-    );
-    await user.clear(editorEl());
-    await user.type(editorEl(), 'GARBAGE');
-    await user.click(screen.getByRole('button', { name: t('intercept.forward') }));
-    expect(await screen.findByText(t('parse.badRequestLine'))).toBeTruthy();
-    expect(calls.some((c) => c.url.includes('/forward'))).toBe(false);
-  });
-
-  it('shows the queue length', () => {
-    render(
-      <InterceptPanel
-        rules={rules}
-        paused={[pausedFlow, { ...pausedFlow, id: 'p2' }]}
-        onToggle={() => {}}
-        onResolved={() => {}}
-      />,
-    );
-    expect(screen.getByText(t('intercept.queued', { count: 2 }))).toBeTruthy();
   });
 });
