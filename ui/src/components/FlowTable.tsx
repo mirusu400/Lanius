@@ -210,7 +210,7 @@ export function FlowTable({ flows, selectedId, selectedIds, onSelect, onSelectAl
                 {publicIps[flow.id] || '—'}
               </td>
               <td className="mono" title={t('flow.toolHint')}>
-                {flow.source === 'replay' || flow.source === 'fuzzer' ? t(`flow.tool.${flow.source}`) : ''}
+                {flow.source === 'replay' || flow.source === 'fuzzer' || flow.source === 'import' ? t(`flow.tool.${flow.source}`) : ''}
               </td>
               <ResizableFillCell />
             </tr>

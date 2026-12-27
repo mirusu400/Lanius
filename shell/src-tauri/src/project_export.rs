@@ -96,6 +96,49 @@ pub async fn save_response_file(
     .map_err(|error| error.to_string())?
 }
 
+fn har_endpoint(ids: Option<&[String]>) -> Result<String, String> {
+    let mut url =
+        reqwest::Url::parse("http://127.0.0.1/api/har").map_err(|error| error.to_string())?;
+    if let Some(ids) = ids {
+        url.query_pairs_mut().append_pair("ids", &ids.join(","));
+    }
+    Ok(match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_string(),
+    })
+}
+
+/// Save HTTP history as HAR: the given flows, or all of it without ids.
+#[tauri::command]
+pub async fn save_har_file(
+    window: tauri::WebviewWindow,
+    ids: Option<Vec<String>>,
+    default_name: String,
+    title: String,
+) -> Result<Option<String>, String> {
+    let port = crate::api_port();
+    let token = crate::api_token().to_string();
+    let endpoint = har_endpoint(ids.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let selected = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title(title)
+            .set_file_name(default_name)
+            .add_filter("HTTP Archive", &["har"])
+            .blocking_save_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let path = selected.into_path().map_err(|error| error.to_string())?;
+        save_engine_file(&path, port, &token, &endpoint, "HAR export")?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 fn save_to_path(
     path: &Path,
     port: u16,
@@ -192,6 +235,16 @@ mod tests {
             String::from_utf8(request).unwrap()
         });
         (port, handle)
+    }
+
+    #[test]
+    fn har_ids_stay_inside_the_query() {
+        assert_eq!(har_endpoint(None).unwrap(), "/api/har");
+        let ids = ["a-1".to_string(), "b&x=1#/../y".to_string()];
+        assert_eq!(
+            har_endpoint(Some(&ids)).unwrap(),
+            "/api/har?ids=a-1%2Cb%26x%3D1%23%2F..%2Fy"
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@
 import type { MenuItem } from '../components/ContextMenu';
 import type { FlowSummary, HistoryColor } from '../api/types';
 import type { Translator } from '../i18n';
+import { MAX_HAR_SELECTION } from '../api/client';
 import { requestMenuItems } from '../components/requestMenu';
 import type { ScopeKind, ScopeTarget } from '../components/requestScope';
 
@@ -17,6 +18,7 @@ export interface FlowMenuActions {
   copy: (text: string) => void;
   /** Optional so a menu without deletion still renders. */
   deleteFlow?: (flow: FlowSummary) => void;
+  exportHar?: (flow: FlowSummary) => void;
   toggleBookmark?: (flow: FlowSummary) => void;
   setColor?: (flow: FlowSummary, color: HistoryColor | null) => void;
 }
@@ -71,16 +73,21 @@ export function flowMenuItems(
     // Last, separated and marked: a capture is mostly noise and removing
     // it is what keeps the database from growing without bound, but it
     // is also the one item here that cannot be undone.
-    after: actions.deleteFlow
-      ? [
+    after: [
+      ...(actions.exportHar ? [{
+        label: t('menu.exportHar'),
+        separator: true,
+        onSelect: () => actions.exportHar?.(flow),
+      }] : []),
+      ...(actions.deleteFlow ? [
           {
             label: t('menu.deleteFlow'),
             separator: true,
             danger: true,
             onSelect: () => actions.deleteFlow?.(flow),
           },
-        ]
-      : [],
+        ] : []),
+    ],
   });
 }
 
@@ -89,6 +96,7 @@ export interface FlowsMenuActions {
   copy: (text: string) => void;
   setBookmarked: (flows: FlowSummary[], bookmarked: boolean) => void;
   setColor: (flows: FlowSummary[], color: HistoryColor | null) => void;
+  exportHar: (flows: FlowSummary[]) => void;
   deleteFlows: (flows: FlowSummary[]) => void;
 }
 
@@ -136,6 +144,11 @@ export function flowsMenuItems(
       label: t('history.copySelectedUrls', { count }),
       separator: true,
       onSelect: () => actions.copy(flows.map(flowUrl).join('\n')),
+    },
+    {
+      label: t('history.exportSelectedHar', { count }),
+      disabled: flows.length > MAX_HAR_SELECTION,
+      onSelect: () => actions.exportHar(flows),
     },
     {
       label: t('history.deleteSelected', { count }),

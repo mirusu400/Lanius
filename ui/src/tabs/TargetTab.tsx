@@ -465,7 +465,7 @@ export function TargetTab({ siteRequest }: { siteRequest?: TargetSiteRequest | n
     };
     const disconnect = connectStream({
       onEvent: (event) => {
-        if (event.type === 'flow.response' || event.type === 'flows.cleared') {
+        if (event.type === 'flow.response' || event.type === 'flows.cleared' || event.type === 'flows.imported') {
           schedule();
         }
       },

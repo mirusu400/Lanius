@@ -25,6 +25,7 @@ const STATUS_CLASSES = [2, 3, 4, 5];
 const TOOLS: [FlowTool, TranslationKey][] = [
   ['replay', 'filter.hideReplay'],
   ['fuzzer', 'filter.hideFuzzer'],
+  ['import', 'filter.hideImport'],
 ];
 const HISTORY_COLORS: HistoryColor[] = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
 

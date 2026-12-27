@@ -255,3 +255,31 @@ it('shows a native export failure without claiming the file was saved', async ()
   expect(document.querySelector('.banner.error')).toBeTruthy();
   expect(screen.queryByRole('status', { name: t('project.working') })).toBeNull();
 });
+
+it('adds a HAR file to the history without replacing the open tabs', async () => {
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  const sent: unknown[] = [];
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (!String(input).endsWith('/api/har')) return base(input, init);
+    sent.push(init?.body);
+    return new Response(JSON.stringify({ flows: 3, skipped: 1 }), { headers: { 'Content-Type': 'application/json' } });
+  });
+  updateTab('old-replay', { text: 'keep this draft' });
+  render(<ProjectSection />);
+  const file = new File(['{"log":{}}'], 'capture.har');
+  await userEvent.setup().upload(screen.getByLabelText(t('har.import'), { selector: 'input' }), file);
+  expect(await screen.findAllByText(t('har.importedSkipped', { flows: '3', skipped: '1' }))).not.toHaveLength(0);
+  expect(sent).toEqual([file]);
+  expect(getTabs()[0].text).toBe('keep this draft');
+});
+
+it('saves the whole history as HAR through the desktop dialog', async () => {
+  const invoke = vi.fn(async () => 'C:/out.har');
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke };
+  render(<ProjectSection />);
+  await userEvent.setup().click(screen.getByRole('button', { name: t('har.export') }));
+  expect(await screen.findAllByText(t('project.savedFile', { path: 'C:/out.har' }))).not.toHaveLength(0);
+  expect(invoke).toHaveBeenCalledWith('save_har_file', {
+    ids: null, defaultName: expect.stringMatching(/^lanius-.*\.har$/), title: t('har.export'),
+  });
+});
