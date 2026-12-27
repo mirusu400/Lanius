@@ -753,6 +753,24 @@ describe('ReplayTab', () => {
     expect(await screen.findByText(t('replay.imported'))).toBeTruthy();
   });
 
+  it('imports a cURL command without sending it, and names an option it cannot', async () => {
+    const user = userEvent.setup();
+    render(<ReplayTabView />);
+    sendToReplay(flow);
+    await waitFor(() => expect(editor()).toBeTruthy());
+    await navigator.clipboard.writeText("curl 'https://app.test/a' -d x=1");
+    await user.click(screen.getByRole('button', { name: t('replay.import') }));
+    await waitFor(() => expect(getTabs()).toHaveLength(2));
+    expect(getTabs()[1]).toMatchObject({ url: 'https://app.test', title: 'POST /a' });
+    expect(getTabs()[1].text).toContain('\r\n\r\nx=1');
+    expect(sent).toHaveLength(0);
+
+    await navigator.clipboard.writeText('curl https://app.test/a -d @body.json');
+    await user.click(screen.getByRole('button', { name: t('replay.import') }));
+    expect(await screen.findByText(t('replay.importCurlUnsupported', { option: '-d @body.json' }))).toBeTruthy();
+    expect(getTabs()).toHaveLength(2);
+  });
+
   it('refuses to import clipboard text that is not an exported request', async () => {
     const user = userEvent.setup();
     render(<ReplayTabView />);

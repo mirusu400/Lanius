@@ -61,6 +61,13 @@ also in the editor's context menu and have shortcuts under
 complete captured request or the held draft. Import is only in Replay, since a
 request can only be opened there.
 
+Import also reads a cURL command, such as **Copy as cURL** in a browser's
+developer tools (the bash and cmd forms), and opens it the same way without
+sending it. The command is not run, and options that only affect the
+connection or the output are ignored. A command that reads a file, holds more
+than one URL or signs the request is refused with the option named, so a
+different request is never opened in its place.
+
 Use the HTTP version selector beside the target URL to inherit the project
 default or choose Auto, forced HTTP/1.0, HTTP/1.1, or HTTP/2. The choice is saved
 with each draft and sent exchange, including redirect hops. A forced mode takes

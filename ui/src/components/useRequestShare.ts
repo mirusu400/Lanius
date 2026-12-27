@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useT } from '../i18n';
 import { copyTextToClipboard, notifyClipboardError, readClipboardText } from '../clipboard';
+import { parseCurlCommand } from '../curlImport';
 import { decodeSharedRequest, encodeSharedRequest, type SharedRequest } from '../requestShare';
 import { addTab } from '../tabs/replayStore';
 import { emptyTab } from '../tabs/replayModel';
@@ -34,7 +35,16 @@ export function useRequestShare() {
       notifyClipboardError(err);
       return;
     }
-    const shared = decodeSharedRequest(clipboard);
+    const curl = parseCurlCommand(clipboard);
+    if (curl && 'unsupported' in curl) {
+      showToast({
+        id: 'replay-import',
+        message: t('replay.importCurlUnsupported', { option: curl.unsupported }),
+        tone: 'error',
+      });
+      return;
+    }
+    const shared = curl?.request ?? decodeSharedRequest(clipboard);
     if (!shared) {
       showToast({ id: 'replay-import', message: t('replay.importInvalid'), tone: 'error' });
       return;
