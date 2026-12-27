@@ -21,7 +21,7 @@ import {
 } from '../../i18n';
 import { UndoableInput } from '../../components/UndoableText';
 import { notifyClipboardError, writeClipboardTextWithFeedback } from '../../clipboard';
-import { BindAddressField, bindChoices, isLoopback } from './BindAddressField';
+import { ALL_INTERFACES, BindAddressField, bindChoices, isLoopback } from './BindAddressField';
 
 // A sensible first suggestion: the API port's neighbour.
 const remotePortSuggestion = (apiPort: number) => String(apiPort < 65535 ? apiPort + 1 : apiPort - 1);
@@ -44,6 +44,8 @@ export function McpSection() {
 
   useEffect(() => {
     let live = true;
+    // Suggested once: a later refresh must not refill a field the user cleared.
+    let suggest = true;
     const refresh = () => {
       const request = ++generation.current;
       void getMcpState()
@@ -51,7 +53,11 @@ export function McpSection() {
           if (!live || request !== generation.current) return;
           setState({ ...next, tools: next.tools ?? [] });
           setPort((current) => current || String(next.port));
-          setRemoteHost((current) => current || next.remote?.host || '');
+          const suggested = suggest
+            ? next.remote?.addresses?.find((entry) => entry.network === 'tailscale')?.host
+            : undefined;
+          suggest = false;
+          setRemoteHost((current) => current || next.remote?.host || suggested || '');
           setRemotePort((current) => current
             || (next.remote?.port ? String(next.remote.port) : remotePortSuggestion(next.port)));
           setError(null);
@@ -367,6 +373,7 @@ export function McpSection() {
                 value={remoteHost}
                 addresses={remoteAddresses}
                 disabled={busy}
+                recommendTailscale
                 onChange={setRemoteHost}
               />
               <div className="settings-row">
@@ -392,7 +399,9 @@ export function McpSection() {
                 )}
               </div>
               {remoteHost && !isLoopback(remoteHost) && (
-                <p className="banner warn">{t('mcp.remoteExposed')}</p>
+                <p className="banner warn">
+                  {t(remoteHost === ALL_INTERFACES ? 'mcp.remoteExposedAll' : 'mcp.remoteExposed')}
+                </p>
               )}
               {remoteActive && !remoteLocked && (
                 <p className={remote.running ? 'muted' : 'banner error'}>

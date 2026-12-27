@@ -92,7 +92,8 @@ traffic to this listener as it does for the management listener.
 
 The listener speaks plain HTTP, so the token is only as private as the
 network it crosses. Prefer a VPN address such as Tailscale over all
-interfaces. The chosen address is a local setting like the token: exports
+interfaces. When Tailscale is connected, its address is marked as recommended
+and selected for you; nothing opens until you turn remote access on. The chosen address is a local setting like the token: exports
 leave it out, and it is reopened when the project starts. Lockdown Mode keeps
 the listener closed and refuses to open it; the saved address returns when the
 mode is turned off.

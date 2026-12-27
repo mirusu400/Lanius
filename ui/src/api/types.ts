@@ -919,6 +919,7 @@ export interface McpRemoteState {
 export interface BindAddress {
   host: string;
   label: string;
+  network?: 'tailscale';
 }
 
 export interface ProxyListenerState {
