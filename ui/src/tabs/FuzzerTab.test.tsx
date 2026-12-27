@@ -263,6 +263,45 @@ describe('FuzzerTab', () => {
     expect(reads()).toBe(before);
   });
 
+  it('finds and extracts text in the responses, including live ones', async () => {
+    const asked: { flow_ids: string[]; find: string; after: string }[] = [];
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (!String(input).endsWith('/api/fuzzer/search')) return base(input, init);
+      const body = JSON.parse(String(init?.body));
+      asked.push(body);
+      return jsonResponse({ items: body.flow_ids.map((id: string) => ({
+        flow_id: id, count: id === 'r1' ? 2 : 0, value: id === 'r1' ? 'tok-1' : null,
+      })) });
+    });
+    render(<FuzzerTab />);
+    await userEvent.click(screen.getByRole('button', { name: t('fuzzer.start') }));
+    await screen.findByText('letmein');
+    expect(screen.queryByRole('columnheader', { name: new RegExp(t('fuzzer.matches')) })).toBeNull();
+
+    fireEvent.change(screen.getByRole('textbox', { name: t('fuzzer.find') }), { target: { value: 'welcome' } });
+    fireEvent.change(screen.getByRole('textbox', { name: t('fuzzer.extractAfter') }), { target: { value: 'token=' } });
+    expect(await screen.findByText('tok-1')).toBeTruthy();
+    // One cell for each column: the table spreads the first cell of a row
+    // with fewer over all of them, as it does for a notice.
+    const cells = screen.getByText('tok-1').closest('tr')!.querySelectorAll('td:not(.column-fill)');
+    expect([...cells].map((cell) => cell.textContent)).toEqual(['1', 'letmein', '200', '13', '4 ms', '2', 'tok-1']);
+    expect([...cells].every((cell) => !cell.hasAttribute('colspan'))).toBe(true);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ flow_ids: ['r0', 'r1', 'r2'], find: 'welcome', after: 'token=' });
+
+    await userEvent.click(screen.getByRole('checkbox', { name: t('fuzzer.onlyMatches') }));
+    expect(screen.queryByText('wrong')).toBeNull();
+    expect(screen.getByText('letmein')).toBeTruthy();
+
+    // A new result is searched alone, not together with the ones before it.
+    for (const socket of MockSocket.instances) socket.onmessage?.({ data: JSON.stringify({
+      type: 'fuzzer.result', data: { run_id: 'atk1', result: { ...results[0], index: 3, flow_id: 'r3' } },
+    }) });
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1].flow_ids).toEqual(['r3']);
+  });
+
   it('shows live results from their events without reading the whole run', async () => {
     render(<FuzzerTab />);
     await userEvent.click(screen.getByRole('button', { name: t('fuzzer.start') }));

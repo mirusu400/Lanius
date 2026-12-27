@@ -742,6 +742,33 @@ export function listRuns(): Promise<{ items: import('./types').RunSummary[] }> {
   return request('/api/fuzzer/runs');
 }
 
+export interface ResponseSearch {
+  find: string;
+  match_case: boolean;
+  /** Extract the text after this one... */
+  after: string;
+  /** ...and before this one, or up to the end of the line when empty. */
+  before: string;
+}
+
+export interface ResponseSearchItem {
+  flow_id: string;
+  /** Null when the response is no longer stored in full. */
+  count: number | null;
+  value: string | null;
+}
+
+export function searchResponses(
+  flowIds: string[],
+  search: ResponseSearch,
+): Promise<{ items: ResponseSearchItem[] }> {
+  return request('/api/fuzzer/search', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ flow_ids: flowIds, ...search }),
+  });
+}
+
 export function stopRun(
   id: string,
 ): Promise<import('./types').RunSummary> {

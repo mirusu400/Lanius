@@ -53,6 +53,7 @@ from ..addons.fuzzer import (
     strip_markers,
 )
 from ..db.payloads import PayloadSetError, parse_payloads
+from ..response_search import MAX_FLOWS as MAX_SEARCH_FLOWS, ResponseSearch, search_responses
 from .. import wordlists
 from ..addons.plugins import PluginError
 from ..addons.scanner import MAX_SCAN_BODY_BYTES, ScannerError, request_snapshot
@@ -395,6 +396,14 @@ class FuzzRunBody(BaseModel):
     payload_set_ids: list[str] = []
     concurrency: int | None = None
     delay: float | None = None
+
+
+class ResponseSearchBody(BaseModel):
+    flow_ids: list[str] = Field(max_length=MAX_SEARCH_FLOWS)
+    find: str = Field(default="", max_length=1000)
+    match_case: bool = False
+    after: str = Field(default="", max_length=1000)
+    before: str = Field(default="", max_length=1000)
 
 
 class PayloadSetBody(BaseModel):
@@ -3404,6 +3413,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return detail
         except FuzzerError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/fuzzer/search")
+    async def fuzzer_search(body: ResponseSearchBody) -> dict[str, Any]:
+        search = ResponseSearch(body.find, body.match_case, body.after, body.before)
+        return {"items": await asyncio.to_thread(search_responses, store, body.flow_ids, search)}
 
     @app.post("/api/fuzzer/runs/{run_id}/stop")
     async def fuzzer_stop(run_id: str) -> dict[str, Any]:
