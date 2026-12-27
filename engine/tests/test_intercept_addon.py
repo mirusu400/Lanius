@@ -10,6 +10,7 @@ from app.addons.intercept import (
     InterceptError,
     InterceptRules,
     apply_edits,
+    paused_payload,
 )
 from app.db.store import FlowRecord, FlowStore
 from app.events import EventBroker
@@ -278,3 +279,90 @@ def test_editing_response_without_response_raises() -> None:
     flow = make_flow()
     with pytest.raises(InterceptError):
         apply_edits(flow, "response", {"status_code": 200})
+
+
+MULTIPART = (
+    b'--b\r\nContent-Disposition: form-data; name="f"; filename="a.png"\r\n\r\n'
+    b"\x89PNG\r\n\x1a\n\x00\xff\r\n--b--\r\n"
+)
+
+
+@pytest.mark.parametrize(("content_type", "coding", "content"), [
+    ("multipart/form-data; boundary=b", None, MULTIPART),
+    ("image/png", None, b"\x89PNG\r\n\x1a\n\x00\xff"),
+    ("image/png", "gzip", b"\x89PNG\r\n\x1a\n\x00\xff"),
+    ("text/html", None, '<meta charset="euc-kr">한글'.encode("euc-kr")),
+    ("text/html; charset=utf-8", None, "한글".encode() + b"\xff"),
+])
+@pytest.mark.parametrize("auto_decompress", [True, False])
+def test_editing_a_header_keeps_the_body_bytes(content_type, coding, content, auto_decompress) -> None:
+    flow = make_flow(with_response=True)
+    flow.response.headers["content-type"] = content_type
+    if coding:
+        flow.response.headers["content-encoding"] = coding
+    flow.response.content = content
+    wire = flow.response.raw_content
+    shown = paused_payload(flow, "response", auto_decompress=auto_decompress)
+    apply_edits(flow, "response", {
+        "response_headers": [*shown["response_headers"], ["X-Test", "1"]],
+        "response_body": shown["response_body"],
+    }, body_is_decoded=auto_decompress)
+    assert flow.response.headers["x-test"] == "1"
+    assert flow.response.raw_content == wire
+    assert flow.response.headers["content-length"] == str(len(wire))
+
+
+def test_editing_text_in_a_binary_body_changes_only_that_text() -> None:
+    flow = make_flow()
+    flow.request.headers["content-type"] = "multipart/form-data; boundary=b"
+    flow.request.content = MULTIPART
+    body = paused_payload(flow, "request")["request_body"]
+    apply_edits(flow, "request", {"request_body": body.replace("a.png", "한.png")})
+    assert flow.request.content == MULTIPART.replace(b"a.png", "한.png".encode())
+
+
+def test_edited_page_keeps_the_charset_of_its_meta_tag() -> None:
+    page = '<meta charset="euc-kr">한글'
+    flow = make_flow(with_response=True)
+    flow.response.headers["content-type"] = "text/html"
+    flow.response.content = page.encode("euc-kr")
+    apply_edits(flow, "response", {"response_body": page + "수정"})
+    assert flow.response.content == (page + "수정").encode("euc-kr")
+
+
+def test_editing_a_head_response_keeps_its_content_length() -> None:
+    flow = make_flow(with_response=True)
+    flow.response.content = b""
+    flow.response.headers["content-length"] = "5000"
+    apply_edits(flow, "response", {
+        "response_headers": [["Content-Length", "5000"], ["X-Test", "1"]], "response_body": "",
+    })
+    assert flow.response.headers["content-length"] == "5000"
+
+
+def test_removing_content_encoding_sends_the_decoded_body() -> None:
+    flow = make_flow(with_response=True)
+    flow.response.headers["content-encoding"] = "gzip"
+    flow.response.content = b"plain"
+    apply_edits(flow, "response", {"response_headers": [["X-Test", "1"]], "response_body": "plain"})
+    assert flow.response.raw_content == b"plain"
+    assert flow.response.headers["content-length"] == "5"
+
+
+def test_editing_a_mislabelled_body_keeps_its_real_charset() -> None:
+    flow = make_flow(with_response=True)
+    flow.response.headers["content-type"] = "text/html; charset=euc-kr"
+    flow.response.content = "한글".encode()
+    apply_edits(flow, "response", {"response_body": "한글 수정"})
+    assert flow.response.content == "한글 수정".encode()
+
+
+def test_changing_the_charset_converts_the_edited_body() -> None:
+    flow = make_flow(with_response=True)
+    flow.response.headers["content-type"] = "text/html; charset=utf-8"
+    flow.response.content = "한글".encode()
+    apply_edits(flow, "response", {
+        "response_headers": [["Content-Type", "text/html; charset=euc-kr"]],
+        "response_body": "한글 수정",
+    })
+    assert flow.response.content == "한글 수정".encode("euc-kr")
