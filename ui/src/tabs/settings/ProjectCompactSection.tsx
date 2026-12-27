@@ -20,6 +20,7 @@ import { ResponseCleanupControls } from './ResponseCleanupControls';
 import { useT } from '../../i18n';
 import { useToast } from '../../components/Toast';
 import { formatBytes } from '../dashboardModel';
+import { refreshCompactHint } from '../../compactHint';
 import { ResizableFillCell, ResizableFillHeader, ResizableHeader, ResizableTable, useResizableColumns } from '../../components/ResizableColumns';
 import { UndoableInput } from '../../components/UndoableText';
 
@@ -137,6 +138,8 @@ export function ProjectCompactSection() {
     } finally {
       setOperationId(null);
       setBusy(false);
+      // The title bar's hint reads the same free-page count.
+      void refreshCompactHint();
     }
   };
 

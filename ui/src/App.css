@@ -632,7 +632,8 @@ pre.body,
   cursor: pointer;
 }
 
-.lockdown-pill + .update-pill { margin-left: 0; }
+.lockdown-pill + .update-pill,
+.update-pill + .update-pill { margin-left: 0; }
 
 .content {
   flex: 1;

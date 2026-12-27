@@ -1309,6 +1309,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if upload_path is not None:
                 await asyncio.to_thread(upload_path.unlink, missing_ok=True)
 
+    @app.get("/api/project/compact/hint")
+    async def compact_hint() -> dict[str, Any]:
+        """Whether free pages are worth a title-bar prompt. Cheap: no scan."""
+        return await asyncio.to_thread(store.reclaimable_space)
+
     @app.get("/api/project/compact")
     async def compact_preview() -> dict[str, Any]:
         """Show actual file use and exact captured targets before deletion."""

@@ -369,3 +369,23 @@ def test_search_index_mode_is_available_through_history_and_json_exports(client:
     assert not store.search_index_bodies()
     assert store.page_summaries(search=params["search"])["items"] == []
     assert store.get_body_bytes("original", "response") == b"only in saved body"
+
+
+def test_title_bar_hint_follows_free_pages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Only a share of the file worth the prompt: a tiny file or a few
+    # free pages in a huge one stay quiet.
+    assert client.get("/api/project/compact/hint").json()["recommended"] is False
+    monkeypatch.setattr(store_module, "COMPACT_HINT_MIN_BYTES", 64 * 1024)
+    for flow_id in ("first", "second", "third", "fourth"):
+        seed(client, flow_id, "old.test")
+    client.app.state.store.delete_by_prefix(host="old.test")
+
+    hint = client.get("/api/project/compact/hint").json()
+    assert hint["recommended"] is True
+    assert hint["reclaimable_bytes"] >= 64 * 1024
+    assert hint["db_bytes"] >= hint["reclaimable_bytes"]
+
+    client.post("/api/project/compact", json={"sites": []})
+    after = client.get("/api/project/compact/hint").json()
+    assert after["recommended"] is False
+    assert after["reclaimable_bytes"] < hint["reclaimable_bytes"]

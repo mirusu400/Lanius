@@ -60,6 +60,8 @@ import { useEngineConnection } from "./engineConnection";
 import { useShortcut, useShortcuts } from "./useShortcut";
 import { waitForWorkspaceSave } from './shutdown';
 import { autoCheck, useUpdates } from "./updates";
+import { dismissCompactHint, refreshCompactHint, useCompactHint } from "./compactHint";
+import { formatBytes } from "./tabs/dashboardModel";
 import {
   analyticsProjectClosed,
   analyticsProjectReady,
@@ -497,6 +499,22 @@ function WorkspaceApp({ project, onLeave, onSaveProject }: {
     void autoCheck();
   }, []);
 
+  // Free pages change only when a project opens, a cleanup runs or a
+  // migration rebuilds tables, so ask after each of those rather than poll.
+  const { hint: compactHint, visible: compactHintVisible } = useCompactHint();
+  useEffect(() => {
+    if (engineConnection.status !== 'online') return;
+    const refresh = () => { void refreshCompactHint(); };
+    refresh();
+    window.addEventListener(RESPONSES_REMOVED, refresh);
+    return () => window.removeEventListener(RESPONSES_REMOVED, refresh);
+  }, [engineConnection.status, engineConnection.recovery]);
+  const openCompact = () => {
+    dismissCompactHint();
+    setSettingsGroup("project");
+    setTab("Settings");
+  };
+
   const openUpdates = () => {
     setSettingsGroup("about");
     setTab("Settings");
@@ -732,6 +750,12 @@ function WorkspaceApp({ project, onLeave, onSaveProject }: {
         {updateAvailable && (
           <button type="button" className="update-pill" onClick={openUpdates}>
             {t("updates.pill")}
+          </button>
+        )}
+        {compactHintVisible && compactHint && (
+          <button type="button" className="update-pill compact-pill" onClick={openCompact}
+            title={t('compact.pillTitle', { bytes: formatBytes(compactHint.reclaimable_bytes) })}>
+            {t('compact.pill', { bytes: formatBytes(compactHint.reclaimable_bytes) })}
           </button>
         )}
         {showSpinner && <Spinner />}

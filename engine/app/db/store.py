@@ -40,7 +40,19 @@ logger = logging.getLogger(__name__)
 ANNOTATION_COLORS = frozenset({"red", "orange", "yellow", "green", "blue", "purple"})
 DEFAULT_ANNOTATION_COLOR = "yellow"
 COMPACT_DELETE_BATCH_SIZE = 250
+# Free pages worth pointing out. Both must hold: a 60 MB file that is a
+# fifth empty is not worth a prompt, nor is 64 MB inside a 20 GB file.
+COMPACT_HINT_MIN_BYTES = 64 * 1024 * 1024
+COMPACT_HINT_MIN_SHARE = 0.2
 EGRESS_IP_ESTIMATE_GRACE_SECONDS = 300
+
+
+def compact_recommended(db_bytes: int, reclaimable_bytes: int) -> bool:
+    """Whether the title bar should suggest compacting the project."""
+    return (
+        reclaimable_bytes >= COMPACT_HINT_MIN_BYTES
+        and reclaimable_bytes >= db_bytes * COMPACT_HINT_MIN_SHARE
+    )
 
 
 class HistoryQueryCancelled(Exception):
@@ -1170,6 +1182,23 @@ class FlowStore:
             "total_flows": total_flows,
             "search_index_bodies": index_bodies,
             "sites": [dict(row) for row in rows],
+        }
+
+    def reclaimable_space(self) -> dict[str, Any]:
+        """Free pages a compaction would give back, cheap enough to poll.
+
+        Two pragmas and a stat: no scan of the flows. The title bar asks
+        this after every project open and cleanup.
+        """
+        with self._read_lock:
+            page_size = int(self._read_conn.execute("PRAGMA page_size").fetchone()[0])
+            free_pages = int(self._read_conn.execute("PRAGMA freelist_count").fetchone()[0])
+        db_bytes = self.project_size()
+        reclaimable = page_size * free_pages
+        return {
+            "db_bytes": db_bytes,
+            "reclaimable_bytes": reclaimable,
+            "recommended": compact_recommended(db_bytes, reclaimable),
         }
 
     def project_size(self) -> int:

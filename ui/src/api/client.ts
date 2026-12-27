@@ -1602,6 +1602,18 @@ export function getCompactOverview(): Promise<CompactOverview> {
   return request('/api/project/compact');
 }
 
+export interface CompactHint {
+  db_bytes: number;
+  reclaimable_bytes: number;
+  /** The engine's call: enough free pages, and enough of the file. */
+  recommended: boolean;
+}
+
+/** Free pages only: cheap enough to ask after every open and cleanup. */
+export function getCompactHint(): Promise<CompactHint> {
+  return request('/api/project/compact/hint');
+}
+
 export function setSearchIndexBodies(
   indexBodies: boolean, operationId: string,
 ): Promise<{ index_bodies: boolean; changed: boolean }> {
