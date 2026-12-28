@@ -185,6 +185,15 @@ def test_parse_request_template() -> None:
     assert payload["body"] == "user=a"
 
 
+@pytest.mark.parametrize("newline", ["\r\n", "\n"])
+def test_parse_request_template_keeps_body_line_endings(newline) -> None:
+    body = '--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nhi\n\r\n--b--\r\n'
+    head = newline.join(["POST /up HTTP/1.1", "Host: h", "X: 1", "", ""])
+    payload = parse_request_template("http://h:1", head + body)
+    assert payload["headers"] == [["Host", "h"], ["X", "1"]]
+    assert payload["body"] == body
+
+
 def test_parse_request_template_rejects_garbage() -> None:
     with pytest.raises(FuzzerError):
         parse_request_template("http://h", "")
