@@ -23,10 +23,15 @@ from mitmproxy.net.http.http1 import expected_http_body_size
 from ..db.store import FlowRecord, FlowStore, RequestSnapshot
 from ..events import EventBroker
 from ..http_protocol import MODE_KEY, WIRE_KEY
+from ..media_storage import MIB, is_media
 from ..request_history import AUTO_MODIFIED, ORIGINAL, request_changed, snapshot
 
 # Which tool sent a replayed flow ("replay" or "fuzzer"), set before sending.
 SOURCE_KEY = "lanius.source"
+
+# Bytes received so far of a response that is forwarded without keeping its
+# body. Set only for media that would not be stored anyway.
+STREAMED_KEY = "lanius.streamed_bytes"
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +390,9 @@ def flow_to_record(flow: http.HTTPFlow, *, response_pending: bool = False) -> Fl
             record.response_headers = [(k, v) for k, v in resp.headers.items(multi=True)]
             record.response_body = body
             record.response_size = len(body)
+            if streamed := flow.metadata.get(STREAMED_KEY):
+                record.response_size = streamed
+                record.response_body_omitted = True
             record.response_mime = resp.headers.get("content-type")
             record.completed_at = resp.timestamp_end
             if req.timestamp_start and resp.timestamp_end:
@@ -455,10 +463,13 @@ class CaptureAddon:
         batch_size: int = CAPTURE_BATCH_SIZE,
         flush_seconds: float = CAPTURE_FLUSH_SECONDS,
         queue_size: int = CAPTURE_QUEUE_SIZE,
+        needs_body: Callable[[http.HTTPFlow], bool] | None = None,
     ) -> None:
         self.store = store
         self.broker = broker
         self.scope = scope
+        # Whether anything else still has to see or edit the whole response.
+        self.needs_body = needs_body
         self._writer = _CaptureWriter(
             store,
             broker,
@@ -497,11 +508,42 @@ class CaptureAddon:
         ):
             return
         try:
-            if expected_http_body_size(flow.request, response) == 0:
-                return
+            size = expected_http_body_size(flow.request, response)
         except ValueError:
             return
+        if size == 0:
+            return
         self._save(flow, "flow.response_headers", response_pending=True)
+        if size is not None and self._can_stream(flow, response, size):
+            self._stream(flow, response)
+
+    def _can_stream(
+        self, flow: http.HTTPFlow, response: http.Response, size: int
+    ) -> bool:
+        """Whether the body can be forwarded as it arrives.
+
+        Only for media over the storage limit: its body is dropped from the
+        record either way, so holding it in memory only delays the client.
+        """
+        limit = self.store.media_body_limit_mb * MIB
+        return (
+            0 < limit <= size
+            and not response.stream  # a plugin already streams it
+            and not flow.is_replay  # Replay shows the body it received
+            and is_media(list(response.headers.items(multi=True)), flow.request.path)
+            and self.needs_body is not None
+            and not self.needs_body(flow)
+        )
+
+    @staticmethod
+    def _stream(flow: http.HTTPFlow, response: http.Response) -> None:
+        flow.metadata[STREAMED_KEY] = 0
+
+        def forward(data: bytes) -> bytes:
+            flow.metadata[STREAMED_KEY] += len(data)
+            return data
+
+        response.stream = forward
 
     def response(self, flow: http.HTTPFlow) -> None:
         self._save(flow, "flow.response")

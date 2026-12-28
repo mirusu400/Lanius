@@ -1,14 +1,23 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
+from types import SimpleNamespace
+
 import pytest
 from pathlib import Path
 from mitmproxy.test import tflow, tutils
 
-from app.addons.capture import CaptureAddon
+from app.addons.capture import STREAMED_KEY, CaptureAddon
+from app.addons.intercept import InterceptAddon
+from app.addons.match_replace import MatchReplaceAddon
+from app.config import Settings
 from app.db.store import FlowRecord, FlowStore, RequestSnapshot
 from app.events import EventBroker
 from app.media_storage import MEDIA_BODY_LIMIT_SETTING, MIB, is_media
 from app.addons.replay import render_raw
+from app.proxy import ProxyEngine
+from tests.test_proxy import free_port
 
 
 @pytest.mark.parametrize("mime,path,expected", [
@@ -155,3 +164,143 @@ def test_import_restores_limit_without_trimming_existing_media(tmp_path, kind):
     finally:
         source.close()
         target.close()
+
+
+def _media_engine(tmp_path) -> ProxyEngine:
+    settings = Settings(
+        proxy_port=free_port(), api_port=free_port(), data_dir=tmp_path,
+        db_path=tmp_path / "p.sqlite", confdir=tmp_path / "mitm",
+    )
+    proxy = ProxyEngine(settings, FlowStore(settings.db_path), EventBroker())
+    proxy.store.set_setting(MEDIA_BODY_LIMIT_SETTING, "1")
+    return proxy
+
+
+def _headers_only(size: int | None = MIB, mime: str = "video/mp4"):
+    """A flow at the point where only the response headers have arrived."""
+    flow = tflow.tflow(req=tutils.treq(), resp=tutils.tresp(content=None))
+    flow.response.headers.clear()
+    flow.response.headers["Content-Type"] = mime
+    if size is not None:
+        flow.response.headers["Content-Length"] = str(size)
+    return flow
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end", ["complete", "server", "client"])
+async def test_media_that_is_not_stored_reaches_the_client_as_it_arrives(tmp_path, end):
+    chunk = b"x" * (MIB // 2)
+    finish = asyncio.Event()
+
+    async def origin(reader, writer):
+        with suppress(ConnectionError):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\n"
+                b"Content-Length: %d\r\n\r\n" % MIB + chunk
+            )
+            await writer.drain()
+            await finish.wait()
+            if end == "complete":
+                writer.write(chunk)
+                await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(origin, "127.0.0.1", 0)
+    origin_port = server.sockets[0].getsockname()[1]
+    proxy = _media_engine(tmp_path)
+    events = proxy.broker.subscribe()
+    client = None
+    try:
+        await proxy.start()
+        reader, client = await asyncio.open_connection("127.0.0.1", proxy.settings.proxy_port)
+        client.write(
+            f"GET http://127.0.0.1:{origin_port}/clip HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{origin_port}\r\n\r\n".encode()
+        )
+        async with asyncio.timeout(10):
+            # The server has not sent the rest yet.
+            await reader.readuntil(b"\r\n\r\n")
+            assert await reader.readexactly(len(chunk)) == chunk
+            if end == "client":
+                client.close()
+            else:
+                finish.set()
+            if end == "complete":
+                assert await reader.readexactly(len(chunk)) == chunk
+            wanted = "flow.response" if end == "complete" else "flow.error"
+            while (event := await events.get())["type"] != wanted:
+                pass
+        saved = proxy.store.get(event["data"]["id"])
+        assert saved.status_code == 200 and saved.response_body == b""
+        assert saved.response_body_omitted
+        assert saved.response_size == (MIB if end == "complete" else len(chunk))
+        assert bool(saved.error) is (end != "complete")
+    finally:
+        finish.set()
+        if client is not None:
+            client.close()
+        server.close()
+        await proxy.stop()
+        proxy.store.close()
+
+
+@pytest.mark.parametrize("case,streamed", [
+    ("media", True), ("other host intercepted", True), ("request rule", True),
+    ("below limit", False), ("no limit", False), ("unknown size", False), ("not media", False),
+    ("replay", False), ("already streamed", False), ("intercept", False), ("rule", False),
+    ("scanner", False), ("plugin", False), ("nested plugin", False),
+])
+def test_only_media_nothing_else_needs_is_streamed(tmp_path, case, streamed):
+    proxy = _media_engine(tmp_path)
+    flow = _headers_only(
+        {"below limit": MIB - 1, "unknown size": None}.get(case, MIB),
+        "application/zip" if case == "not media" else "video/mp4",
+    )
+    hook = SimpleNamespace(response=lambda flow: None)
+    if case == "no limit":
+        proxy.store.set_setting(MEDIA_BODY_LIMIT_SETTING, "0")
+    elif case == "replay":
+        flow.is_replay = "request"
+    elif case == "already streamed":
+        flow.response.stream = True
+    elif case in ("intercept", "other host intercepted"):
+        proxy.intercept.set_rules(
+            enabled=True, intercept_responses=True,
+            host_filter="other.test" if case != "intercept" else None,
+        )
+    elif case in ("rule", "request rule"):
+        proxy.match_replace.replace_rules([{
+            "phase": "response" if case == "rule" else "request",
+            "target": "headers", "match": "a", "replace": "b",
+        }])
+    elif case == "scanner":
+        proxy.plugins.registry.scan_handlers = lambda kind: [object()]
+    elif case in ("plugin", "nested plugin"):
+        addon = hook if case == "plugin" else SimpleNamespace(addons=[hook])
+        proxy.plugins.plugins["p"] = SimpleNamespace(objects=[addon])
+    try:
+        proxy.capture.responseheaders(flow)
+        assert (STREAMED_KEY in flow.metadata) is streamed
+        assert callable(flow.response.stream) is streamed
+    finally:
+        proxy.plugins.plugins.clear()
+        proxy.store.close()
+
+
+def test_features_enabled_during_a_streamed_response_leave_it_alone():
+    store, broker = FlowStore(), EventBroker()
+    intercept, rules = InterceptAddon(broker, store=store), MatchReplaceAddon(store, broker)
+    flow = _headers_only()
+    flow.metadata[STREAMED_KEY] = MIB
+    intercept.set_rules(enabled=True, intercept_responses=True)
+    rules.replace_rules([
+        {"phase": "response", "target": "headers", "match": "video/mp4", "replace": "text/html"}
+    ])
+    try:
+        rules.response(flow)
+        intercept.response(flow)
+        assert flow.response.headers["Content-Type"] == "video/mp4"
+        assert not flow.intercepted and not intercept.paused
+    finally:
+        store.close()

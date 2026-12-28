@@ -360,10 +360,13 @@ class ScannerAddon:
         """Re-read settings after the project database was replaced."""
         self._passive_enabled = None
 
+    def wants_response(self) -> bool:
+        return self.passive_enabled and bool(
+            self.registry.scan_handlers("passive_scanners")
+        )
+
     def response(self, flow: http.HTTPFlow) -> None:
-        if not self.passive_enabled:
-            return
-        if not self.registry.scan_handlers("passive_scanners"):
+        if not self.wants_response():
             return
         record = flow_to_record(flow)
         if self.scope is not None and record.host and not self.scope.contains(
