@@ -26,6 +26,7 @@ import { FilterDialog, countActive } from './FilterDialog';
 import { FixedSidebarSplit } from './FixedSidebarSplit';
 import { matchesFilters } from '../tabs/proxyModel';
 import { useShortcuts } from '../useShortcut';
+import { textareaOffsetToRaw, textareaValue } from './textLineEndings';
 import { UndoableInput } from './UndoableText';
 import { copyTextToClipboard } from '../clipboard';
 
@@ -285,13 +286,12 @@ export function InterceptPanel({
   const openCurrentMenu = (event: React.MouseEvent) => {
     if (!current) return;
     const editor = editorRef.current;
+    // The textarea counts a CRLF as one character; the message holds two.
+    const start = editor ? textareaOffsetToRaw(shown, editor.selectionStart) : 0;
+    const end = editor ? textareaOffsetToRaw(shown, editor.selectionEnd) : 0;
     setEditSelection(
       editor && !editor.readOnly && event.target === editor
-        ? {
-            start: editor.selectionStart,
-            end: editor.selectionEnd,
-            text: editor.value.slice(editor.selectionStart, editor.selectionEnd),
-          }
+        ? { start, end, text: shown.slice(start, end) }
         : null,
     );
     menu.open(event, {
@@ -308,7 +308,8 @@ export function InterceptPanel({
     // Leave the result selected, so it can be encoded again.
     requestAnimationFrame(() => {
       editorRef.current?.focus();
-      editorRef.current?.setSelectionRange(next.start, next.end);
+      const start = textareaValue(next.text.slice(0, next.start)).length;
+      editorRef.current?.setSelectionRange(start, start + textareaValue(value).length);
     });
   };
   const encodeItems = editSelection
@@ -531,6 +532,7 @@ export function InterceptPanel({
                       showLineNumbers={display.showLineNumbers}
                       historyKey={`${currentKey}:${stage}`}
                       onChange={changeDraft}
+                      preserveLineEndings
                       editorRef={editorRef}
                       readOnly={stage !== 'modified'}
                       label={t('intercept.editor')}

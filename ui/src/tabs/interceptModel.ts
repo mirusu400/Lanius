@@ -25,13 +25,13 @@ function renderHeaders(headers: [string, string][]): string {
   return headers.map(([k, v]) => `${k}: ${v}`).join(CRLF);
 }
 
+/** Only the head is split into lines: line endings in the body are data,
+ * and multipart bodies are not valid without their CRLF. */
 function splitMessage(text: string): { head: string[]; body: string } {
-  const normalized = text.replace(/\r\n/g, '\n');
-  const separator = normalized.indexOf('\n\n');
-  const headPart =
-    separator === -1 ? normalized : normalized.slice(0, separator);
-  const body = separator === -1 ? '' : normalized.slice(separator + 2);
-  return { head: headPart.split('\n').filter((l) => l.length > 0), body };
+  const separator = /\r?\n\r?\n/.exec(text);
+  const headPart = separator ? text.slice(0, separator.index) : text;
+  const body = separator ? text.slice(separator.index + separator[0].length) : '';
+  return { head: headPart.split(/\r?\n/).filter((l) => l.length > 0), body };
 }
 
 function parseHeaderLines(lines: string[]): [string, string][] {

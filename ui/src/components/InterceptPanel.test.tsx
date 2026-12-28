@@ -81,7 +81,7 @@ describe('InterceptPanel', () => {
 
   it('sends the held draft to Replay and Fuzzer through shortcuts without forwarding it', () => {
     render(<InterceptPanel rules={rules} paused={[pausedFlow]} onToggle={() => {}} onResolved={() => {}} />);
-    const draft = 'POST /edited HTTP/1.1\nHost: example.com\n\nchanged';
+    const draft = 'POST /edited HTTP/1.1\r\nHost: example.com\r\n\r\nchanged';
     fireEvent.change(editorEl(), { target: { value: draft } });
     fireShortcut('request.sendToReplay', editorEl());
     expect(getTabs()[0]).toMatchObject({ url: 'http://example.com', text: draft });
@@ -98,7 +98,7 @@ describe('InterceptPanel', () => {
   it('exports the held draft without forwarding it, with no import into Intercept', async () => {
     const user = userEvent.setup();
     render(<InterceptPanel rules={rules} paused={[pausedFlow]} onToggle={() => {}} onResolved={() => {}} />);
-    const draft = 'POST /edited HTTP/1.1\nHost: example.com\n\nchanged';
+    const draft = 'POST /edited HTTP/1.1\r\nHost: example.com\r\n\r\nchanged';
     fireEvent.change(editorEl(), { target: { value: draft } });
 
     await user.click(screen.getByRole('button', { name: t('replay.export') }));
@@ -212,6 +212,31 @@ describe('InterceptPanel', () => {
     await userEvent.hover(screen.getByRole('menuitem', { name: new RegExp(t('encode.menu')) }));
     await userEvent.click(screen.getByRole('menuitem', { name: t('encode.urlKey') }));
     expect(editorEl().value).toContain('GET /search?q=a%20b HTTP/1.1');
+  });
+
+  it('encodes the selected text below the first line and keeps the body line endings', async () => {
+    const body = '--b\r\n\r\na b\r\n--b--\r\n';
+    render(
+      <InterceptPanel
+        rules={rules}
+        paused={[{ ...pausedFlow, method: 'POST', request_headers: [['Host', 'example.com'], ['X', '1']], request_body: body }]}
+        onToggle={() => {}}
+        onResolved={() => {}}
+      />,
+    );
+    const editor = editorEl();
+    const start = editor.value.indexOf('a b');
+    editor.setSelectionRange(start, start + 3);
+    fireEvent.contextMenu(editor);
+    await userEvent.hover(screen.getByRole('menuitem', { name: new RegExp(t('encode.menu')) }));
+    await userEvent.click(screen.getByRole('menuitem', { name: t('encode.urlKey') }));
+    await waitFor(() => expect(editorEl().value.slice(editorEl().selectionStart, editorEl().selectionEnd)).toBe('a%20b'));
+    fireEvent.change(editorEl(), { target: { value: editorEl().value.replace('X: 1', 'X: 2') } });
+    fireShortcut('intercept.forward');
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/forward'))).toBe(true));
+    const sent = JSON.parse(String(calls.find((c) => c.url.includes('/forward'))?.init?.body));
+    expect(sent.request_headers).toContainEqual(['X', '2']);
+    expect(sent.request_body).toBe('--b\r\n\r\na%20b\r\n--b--\r\n');
   });
 
   it('offers no encoding on a read-only version', async () => {

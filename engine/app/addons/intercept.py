@@ -350,10 +350,11 @@ def _edit_message(
             req.host = host
         if (port := edits.get("port")) is not None:
             req.port = int(port)
+        before = message.copy()
         if (headers := edits.get("request_headers")) is not None:
             _replace_headers(req.headers, headers)
         if (body := edits.get("request_body")) is not None:
-            _set_body(req, body, decoded=body_is_decoded)
+            _set_body(req, body, before, decoded=body_is_decoded)
         return
 
     resp = message
@@ -361,10 +362,11 @@ def _edit_message(
         resp.status_code = int(status)
     if (reason := edits.get("reason")) is not None:
         resp.reason = reason
+    before = message.copy()
     if (headers := edits.get("response_headers")) is not None:
         _replace_headers(resp.headers, headers)
     if (body := edits.get("response_body")) is not None:
-        _set_body(resp, body, decoded=body_is_decoded)
+        _set_body(resp, body, before, decoded=body_is_decoded)
 
 
 def _replace_headers(target: Any, headers: list[list[str]]) -> None:
@@ -375,22 +377,32 @@ def _replace_headers(target: Any, headers: list[list[str]]) -> None:
         target.add(item[0], item[1])
 
 
-def _set_body(message: Any, body: str, *, decoded: bool) -> None:
-    # Back to the charset this message declares. Writing UTF-8 into a
-    # EUC-KR request delivers mojibake to the server, and the header would
-    # then be lying about its own body.
-    if not decoded and message.headers.get("content-encoding"):
-        try:
-            raw = body.encode("latin-1")
-        except UnicodeEncodeError:
-            raw = charset.encode(
-                body,
-                charset.charset_of(message.headers.get("content-type"), None),
-            )
+def _set_body(message: Any, body: str, before: Any, *, decoded: bool) -> None:
+    """Set the body from the editor's text; ``before`` is the held message."""
+    content_type = before.headers.get("content-type")
+    shown, _, was_decoded, _ = body_for_display(
+        before.headers.items(multi=True), before.raw_content, enabled=decoded
+    )
+    shown = shown or b""
+    text = charset.decode_body(content_type, shown)
+    same_coding = before.headers.get("content-encoding") == message.headers.get("content-encoding")
+    if body == text:
+        # The editor sends the body along with any other edit. Text cannot
+        # stand in for every body (images, mixed charsets), so an untouched
+        # one keeps its bytes.
+        if same_coding or not was_decoded:
+            if shown and "transfer-encoding" not in message.headers:
+                message.headers["content-length"] = str(len(message.raw_content))
+            return
+        raw = shown
     else:
-        raw = charset.encode(
-            body, charset.charset_of(message.headers.get("content-type"), None)
-        )
+        # Back to the charset this message declares. Writing UTF-8 into a
+        # EUC-KR request delivers mojibake to the server, and the header would
+        # then be lying about its own body.
+        declared = charset.charset_of(content_type, shown)
+        new_type = message.headers.get("content-type")
+        name = declared if new_type == content_type else charset.charset_of(new_type, None)
+        raw = charset.encode_like(body, text, shown, declared, name)
     if decoded:
         # Setting logical content re-applies gzip/deflate/br/zstd according
         # to Content-Encoding and fixes Content-Length.

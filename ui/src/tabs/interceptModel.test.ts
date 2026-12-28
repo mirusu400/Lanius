@@ -106,6 +106,12 @@ describe('editsFromText', () => {
     });
   });
 
+  it('keeps the line endings of the body', () => {
+    const body = '--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nhi\n\r\n--b--\r\n';
+    expect(editsFromText('request', `POST / HTTP/1.1\r\nHost: e.com\r\n\r\n${body}`).request_body).toBe(body);
+    expect(editsFromText('request', `POST / HTTP/1.1\nHost: e.com\n\n${body}`).request_body).toBe(body);
+  });
+
   it('builds response edits', () => {
     const edits = editsFromText('response', 'HTTP/1.1 418 Teapot\nX: 1\n\nhi');
     expect(edits).toEqual({
