@@ -156,7 +156,11 @@ jobs:
 
       - name: Audit Rust dependencies
         if: runner.os == 'Linux'
-        run: cargo audit --file shell/src-tauri/Cargo.lock
+        # RUSTSEC-2026-0724 (zbus): fixed in zbus 5.19.1, which Cargo.lock
+        # pins, but the advisory only lists 6.9.0 as patched until
+        # https://github.com/rustsec/advisory-db/pull/3841 lands. Drop the
+        # ignore once it does.
+        run: cargo audit --file shell/src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
