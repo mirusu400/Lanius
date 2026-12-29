@@ -10,6 +10,11 @@ supported:
 | Lockstep | Payload sets advance together |
 | Cartesian product | Every combination |
 
+In the URL, characters a request line cannot carry (spaces, `#`, line breaks
+and non-ASCII text) are percent-encoded as UTF-8 when a payload is sent. The
+rest of the payload, including `%` and `&`, is sent as written. Results list the
+payload as it is in the set.
+
 Results show status, length and timing, and responses whose length stands out
 from the rest are highlighted automatically, so a successful login in a pile of
 failures is hard to miss.

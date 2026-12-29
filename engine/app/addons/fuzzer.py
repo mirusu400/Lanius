@@ -15,7 +15,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Iterator, Literal, Sequence
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from ..http_protocol import HttpMode, project_mode, validate_mode
 
@@ -699,4 +699,38 @@ class FuzzerAddon:
 def _render_request(
     url: str, template: str, slots: list[str | None], use_host_header: bool = False
 ) -> dict[str, Any]:
-    return parse_request_template(url, apply_payloads(template, slots), use_host_header)
+    return parse_request_template(
+        url, apply_payloads(template, _encode_url_payloads(template, slots)), use_host_header
+    )
+
+
+# What a request line cannot carry: a space ends the URL, a # and everything
+# after it is never sent, and the rest is not allowed on the wire.
+_NOT_IN_URL = re.compile(r"[\x00-\x20#\x7f]|[^\x00-\x7f]")
+
+
+def _encode_url_payloads(template: str, slots: Sequence[str | None]) -> list[str | None]:
+    """Percent-encode what the URL cannot carry in the payloads placed there.
+
+    Everything else stays as written, so ``%``, ``&`` or ``../`` still reach
+    the server the way the wordlist has them.
+    """
+    line_start = len(template) - len(template.lstrip("\r\n"))
+    line_end = template.find("\n", line_start)
+    line = template[line_start : None if line_end == -1 else line_end]
+    target = re.match(r"\S+[ \t]+", line)
+    if target is None:
+        return list(slots)
+    version = line.rfind(" HTTP/")
+    first = line_start + target.end()
+    last = line_start + (version if version != -1 else len(line))
+    encoded: list[str | None] = []
+    for position, slot in zip(find_positions(template), slots):
+        if first <= position.start < last:
+            value = position.value if slot is None else slot
+            slot = _NOT_IN_URL.sub(
+                lambda match: quote(match.group(), safe="", errors="surrogatepass"), value
+            )
+        encoded.append(slot)
+    # A wrong number of payloads is reported when they are applied.
+    return encoded + list(slots[len(encoded) :])

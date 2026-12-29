@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from app.addons.fuzzer import (
     FuzzerAddon,
     FuzzerError,
+    _render_request,
     apply_payloads,
     count_requests,
     find_positions,
@@ -112,6 +113,27 @@ def test_a_close_outside_a_marker_is_text() -> None:
 def test_apply_payloads_substitutes_each_position() -> None:
     template = f"GET /a?x={OPEN}1{CLOSE}&y={OPEN}2{CLOSE} HTTP/1.1"
     assert apply_payloads(template, ["A", "B"]) == "GET /a?x=A&y=B HTTP/1.1"
+
+
+@pytest.mark.parametrize(("payload", "sent"), [
+    ("' OR 1=1--", "'%20OR%201=1--"),
+    ("a#b", "a%23b"),
+    ("한", "%ED%95%9C"),
+    ("a\tb\r\nc", "a%09b%0D%0Ac"),
+    ("%20%2e../&b=c?+\\\"<", "%20%2e../&b=c?+\\\"<"),
+])
+def test_payloads_in_the_url_are_sent_whole(payload, sent) -> None:
+    template = f"\r\nGET /{OPEN}p q{CLOSE}?x={OPEN}a{CLOSE}&z=1 HTTP/1.1\r\nHost: h\r\nX-A: {OPEN}h{CLOSE}\r\n\r\n{OPEN}b{CLOSE}"
+    rendered = _render_request("http://h", template, [None, payload, "a #b", "c #d"])
+    assert rendered["url"] == f"http://h/p%20q?x={sent}&z=1"
+    assert rendered["headers"] == [["Host", "h"], ["X-A", "a #b"]]
+    assert rendered["body"] == "c #d"
+
+
+def test_payloads_in_the_method_and_version_are_not_encoded() -> None:
+    template = f"{OPEN}GET{CLOSE} / HTTP/{OPEN}1.1{CLOSE}"
+    rendered = _render_request("http://h", template, ["PÖST", "2#"])
+    assert (rendered["method"], rendered["http_version"]) == ("PÖST", "HTTP/2#")
 
 
 def test_apply_payloads_none_keeps_base_value() -> None:
