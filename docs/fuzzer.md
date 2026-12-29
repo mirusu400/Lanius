@@ -44,6 +44,15 @@ applying; a failure leaves the set unchanged. Final values must fit the current
 one-payload-per-line format: encode line breaks or surrounding whitespace before
 applying them.
 
+**Find in responses** above the results counts a text in the headers and decoded
+body of every response. **Extract text after** and **and before** show the first
+value between two texts, such as a token or an error message; without the second
+one, the value ends with the line. Both add a column, and **Only matches** hides
+the other results. The stored responses are searched, so this also works on a
+finished run, follows a running one, and sends nothing. The texts are plain, not
+regular expressions; the first 8 MiB of a body are searched and a value is shown
+up to 500 characters. A dash means the response is no longer stored.
+
 Each request sent to Fuzzer opens its own tab, so editing or running another
 request does not replace an existing run. Tabs and drafts are saved in the
 project workspace. Run history and results are saved in the project database;

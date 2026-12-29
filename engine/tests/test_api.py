@@ -70,6 +70,16 @@ def seed(client, flow_id: str, **kwargs) -> None:
     client.app.state.store.upsert(FlowRecord(**base))
 
 
+def test_fuzzer_search_reads_stored_responses(client) -> None:
+    seed(client, "f1", response_body=b"Welcome token=abc")
+    body = {"flow_ids": ["f1", "gone"], "find": "welcome", "after": "token="}
+    assert client.post("/api/fuzzer/search", json=body).json()["items"] == [
+        {"flow_id": "f1", "count": 1, "value": "abc"},
+        {"flow_id": "gone", "count": None, "value": None},
+    ]
+    assert client.post("/api/fuzzer/search", json={"flow_ids": ["f"] * 201}).status_code == 422
+
+
 def test_prepare_stop_ends_traffic_then_saves_captures(client) -> None:
     engine = client.app.state.engine
     order: list[str] = []

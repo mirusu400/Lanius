@@ -11,6 +11,7 @@ import {
 } from '../api/client';
 import { connectStream } from '../api/stream';
 import type { FuzzRun, RunResult, RunMode, RunSummary } from '../api/types';
+import { useResponseSearch } from './useResponseSearch';
 import {
   RUN_MODES,
   addMarker,
@@ -55,6 +56,8 @@ import { EditableTabTitle } from '../components/EditableTabTitle';
 import { useTabDragReorder } from '../components/useTabDragReorder';
 
 const PAYLOAD_MARKERS = /\{\{[\s\S]*?\}\}/g;
+const NO_RESULTS: RunResult[] = [];
+
 // How long live Fuzzer results are gathered before one render.
 const RESULT_FLUSH_MS = 100;
 // At most one full read of a run this often when live events were lost.
@@ -163,7 +166,10 @@ export function FuzzerTab() {
 function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
   const t = useT();
   const addRequestScopeRule = useAddRequestScopeRule();
-  const resultColumns = useResizableColumns('lanius.columns.fuzzer', [70, 340, 85, 90, 110]);
+  const plainColumns = useResizableColumns('lanius.columns.fuzzer', [70, 340, 85, 90, 110]);
+  const searchColumns = useResizableColumns('lanius.columns.fuzzer.search', [70, 240, 85, 90, 110, 85, 240]);
+  const [search, setSearch] = useState({ find: '', match_case: false, after: '', before: '' });
+  const [onlyMatches, setOnlyMatches] = useState(false);
   const [url, setUrl] = useState(draft.url);
   const [template, setTemplate] = useState(draft.template);
   const [httpMode, setHttpMode] = useState<HttpMode | null>(draft.httpMode ?? null);
@@ -496,6 +502,29 @@ function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
 
   const menu = useContextMenu<RunResult>();
 
+  const reportSearchError = useCallback((err: unknown) => setError(errorMessage(err)), []);
+  const { active: searching, found } = useResponseSearch(
+    run?.id ?? null, run?.results ?? NO_RESULTS, search, reportSearchError,
+  );
+  const resultColumns = searching ? searchColumns : plainColumns;
+  const shownResults = useMemo(() => {
+    const all = run?.results ?? NO_RESULTS;
+    if (!searching || !onlyMatches) return all;
+    return all.filter((result) => {
+      const hit = result.flow_id ? found.get(result.flow_id) : undefined;
+      return Boolean(hit && (search.find ? hit.count : hit.value !== null));
+    });
+  }, [run, searching, onlyMatches, found, search.find]);
+
+  const hitFor = (result: RunResult) => (result.flow_id ? found.get(result.flow_id) : undefined);
+  /** Empty until the response was searched, and a dash when it is not stored. */
+  const matchCount = (result: RunResult) => {
+    const hit = hitFor(result);
+    if (!hit) return '';
+    if (hit.count === null) return '-';
+    return search.find ? hit.count : '';
+  };
+
   const outliers = useMemo(
     () => markOutliers(run?.results ?? []),
     [run],
@@ -676,6 +705,50 @@ function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
             ) : (
               <span className="muted">{t('fuzzer.noResults')}</span>
             )}
+            {run && <div className="fuzzer-search">
+              <UndoableInput
+                className="mono"
+                aria-label={t('fuzzer.find')}
+                placeholder={t('fuzzer.find')}
+                value={search.find}
+                onValueChange={(find) => setSearch((prev) => ({ ...prev, find }))}
+              />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={search.match_case}
+                  onChange={(event) => {
+                    const { checked } = event.target;
+                    setSearch((prev) => ({ ...prev, match_case: checked }));
+                  }}
+                />{' '}
+                {t('fuzzer.matchCase')}
+              </label>
+              <UndoableInput
+                className="mono"
+                aria-label={t('fuzzer.extractAfter')}
+                placeholder={t('fuzzer.extractAfter')}
+                value={search.after}
+                onValueChange={(after) => setSearch((prev) => ({ ...prev, after }))}
+              />
+              <UndoableInput
+                className="mono"
+                aria-label={t('fuzzer.extractBefore')}
+                placeholder={t('fuzzer.extractBefore')}
+                title={t('fuzzer.extractBeforeHelp')}
+                value={search.before}
+                onValueChange={(before) => setSearch((prev) => ({ ...prev, before }))}
+              />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={onlyMatches}
+                  disabled={!searching}
+                  onChange={(event) => setOnlyMatches(event.target.checked)}
+                />{' '}
+                {t('fuzzer.onlyMatches')}
+              </label>
+            </div>}
           </div>
           <Split
             direction="vertical"
@@ -686,14 +759,15 @@ function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
               <ResizableTable columns={resultColumns} className="flow-table">
                 <thead>
                   <tr>
-                    {['#', t('fuzzer.payload'), t('flow.status'), t('fuzzer.length'), t('flow.time')].map((label, index) => (
+                    {['#', t('fuzzer.payload'), t('flow.status'), t('fuzzer.length'), t('flow.time'),
+                      ...(searching ? [t('fuzzer.matches'), t('fuzzer.extracted')] : [])].map((label, index) => (
                       <ResizableHeader key={index} label={label} index={index} columns={resultColumns} resizeLabel={t('table.resizeColumn', { column: label })} />
                     ))}
                     <ResizableFillHeader />
                   </tr>
                 </thead>
                 <tbody>
-                  {(run?.results ?? []).map((result) => (
+                  {shownResults.map((result) => (
                     <tr
                       key={result.index}
                       className={[outliers.has(result.index) ? 'outlier' : '', selectedResultIndex === result.index ? 'selected' : ''].filter(Boolean).join(' ') || undefined}
@@ -719,6 +793,9 @@ function FuzzerPane({ draft }: { draft: FuzzerDraft }) {
                           ? ''
                           : `${Math.round(result.duration_ms)} ms`}
                       </td>
+                      {/* Separate cells: the table counts the ones in a row. */}
+                      {searching && <td className="mono num">{matchCount(result)}</td>}
+                      {searching && <td className="mono">{hitFor(result)?.value}</td>}
                       <ResizableFillCell />
                     </tr>
                   ))}
