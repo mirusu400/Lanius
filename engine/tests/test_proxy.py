@@ -18,6 +18,7 @@ from app.proxy import (
     ProxyEngine,
     ProxyListenerConfig,
     ProxyStartError,
+    bindable_addresses,
     normalize_upstream_url,
 )
 
@@ -1082,6 +1083,27 @@ def test_listener_addresses_use_interfaces_without_dns(tmp_path) -> None:
     ):
         addresses = [entry["host"] for entry in proxy.listener_state()["addresses"]]
     assert addresses == ["127.0.0.1", "0.0.0.0", "192.0.2.10"]  # noqa: S104
+
+
+@pytest.mark.parametrize(("name", "ipv4", "ipv6", "expected"), [
+    ("Tailscale", "100.101.102.103", None, True),
+    ("tailscale0", "100.101.102.103", "fd7a:115c:a1e0::1", True),
+    ("utun4", "100.101.102.103", "fd7a:115c:a1e0::1%utun4", True),
+    ("wwan0", "100.101.102.103", "2001:db8::1", False),
+    ("utun5", "100.101.102.103", None, False),
+    ("tailscale0", "192.0.2.10", "fd7a:115c:a1e0::1", False),
+])
+def test_bindable_addresses_name_tailscale(name, ipv4, ipv6, expected) -> None:
+    addresses = [
+        mock.Mock(family=-1, address="00-00-5E-00-53-01"),
+        mock.Mock(family=socket.AF_INET, address=ipv4),
+    ]
+    if ipv6:
+        addresses.append(mock.Mock(family=socket.AF_INET6, address=ipv6))
+    with mock.patch("app.proxy.psutil.net_if_addrs", return_value={name: addresses}):
+        entry = bindable_addresses()[-1]
+    assert entry["host"] == ipv4
+    assert (entry.get("network") == "tailscale") is expected
 
 
 async def test_stop_releases_the_listening_port(tmp_path) -> None:

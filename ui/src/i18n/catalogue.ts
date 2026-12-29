@@ -1372,6 +1372,8 @@ const en = {
   'mcp.remoteDown': 'Not listening: {message}',
   'mcp.remoteExposed':
     'Reachable from other machines. Prefer a VPN address such as Tailscale over all interfaces: traffic is plain HTTP, so the token can be read on an untrusted network.',
+  'mcp.remoteExposedAll':
+    'Reachable from every network this machine is on, including shared Wi-Fi. Traffic is plain HTTP, so anyone who can watch it can read the token and use it. Pick a VPN address such as Tailscale instead.',
   'mcp.remoteUrls': 'Remote endpoint',
   'mcp.remoteTokenLocked': 'Turn remote access off before removing the token.',
   'mcp.remoteLockdown':
@@ -1420,6 +1422,8 @@ const en = {
     'Reachable from other machines on your network. Anyone who can reach this address can send traffic through your proxy.',
   'listener.localOnly': 'Reachable from this machine only.',
   'listener.hostOther': 'Other',
+  'listener.tailscale': '{host} (Tailscale)',
+  'listener.tailscaleRecommended': '{host} (Tailscale, recommended)',
   'listener.hostPlaceholder': 'Address to bind, e.g. 192.168.1.10',
   'upstream.section': 'Upstream proxy',
   'upstream.help':
@@ -3240,6 +3244,8 @@ const ko: Catalogue = {
   'mcp.remoteDown': '대기하지 않음: {message}',
   'mcp.remoteExposed':
     '다른 컴퓨터에서 접속할 수 있습니다. 모든 인터페이스보다 Tailscale 같은 VPN 주소를 권장합니다. 평문 HTTP라서 신뢰할 수 없는 네트워크에서는 토큰이 노출될 수 있습니다.',
+  'mcp.remoteExposedAll':
+    '공용 Wi-Fi를 포함해 이 컴퓨터가 연결된 모든 네트워크에서 접속할 수 있습니다. 평문 HTTP라서 통신을 볼 수 있는 사람은 토큰을 읽어 사용할 수 있습니다. Tailscale 같은 VPN 주소를 선택하세요.',
   'mcp.remoteUrls': '원격 엔드포인트',
   'mcp.remoteTokenLocked': '토큰을 끄려면 먼저 원격 접속을 끄세요.',
   'mcp.remoteLockdown':
@@ -3288,6 +3294,8 @@ const ko: Catalogue = {
     '네트워크의 다른 기기에서 접속할 수 있습니다. 이 주소에 닿는 누구나 프록시로 트래픽을 보낼 수 있습니다.',
   'listener.localOnly': '이 컴퓨터에서만 접속할 수 있습니다.',
   'listener.hostOther': '직접 입력',
+  'listener.tailscale': '{host} (Tailscale)',
+  'listener.tailscaleRecommended': '{host} (Tailscale, 권장)',
   'listener.hostPlaceholder': '바인딩할 주소, 예: 192.168.1.10',
   'upstream.section': '상위 프록시',
   'upstream.help':

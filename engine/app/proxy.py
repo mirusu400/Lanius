@@ -191,12 +191,37 @@ LOOPBACK = "127.0.0.1"
 ALL_INTERFACES = "0.0.0.0"  # noqa: S104 - deliberate, and warned about in the UI
 
 
+TAILSCALE_IPV4 = ipaddress.ip_network("100.64.0.0/10")
+TAILSCALE_IPV6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+
+
 def _is_loopback(host: str) -> bool:
     """Is this address reachable only from this machine?"""
     try:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return host in {"localhost", ""}
+
+
+def _tailscale_addresses(name: str, addresses: list[Any]) -> set[str]:
+    """The Tailscale IPv4 addresses of one interface.
+
+    The IPv4 range alone proves nothing: carriers use it for NAT, and other
+    VPNs do too. The interface must also have Tailscale's name or an address
+    in its own IPv6 range, which covers macOS, where it is called utunN.
+    """
+    named = name.lower().startswith("tailscale")
+    found = set()
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(str(address.address).partition("%")[0])
+        except ValueError:  # a hardware address
+            continue
+        if ip in TAILSCALE_IPV6:
+            named = True
+        elif ip in TAILSCALE_IPV4:
+            found.add(str(ip))
+    return found if named else set()
 
 
 def bindable_addresses() -> list[dict[str, str]]:
@@ -219,13 +244,17 @@ def bindable_addresses() -> list[dict[str, str]]:
     except (OSError, RuntimeError):  # pragma: no cover - depends on the host OS
         logger.debug("could not enumerate local addresses", exc_info=True)
         return found
-    for addresses in interfaces.values():
+    for name, addresses in interfaces.items():
+        tailscale = _tailscale_addresses(name, addresses)
         for address in addresses:
             if address.family != socket.AF_INET:
                 continue
             host = str(address.address)
             if host not in seen and not _is_loopback(host):
-                found.append({"host": host, "label": host})
+                entry = {"host": host, "label": host}
+                if host in tailscale:
+                    entry["network"] = "tailscale"
+                found.append(entry)
                 seen.add(host)
     return found
 

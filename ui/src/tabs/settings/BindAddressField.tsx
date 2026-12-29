@@ -28,11 +28,24 @@ interface Props {
   value: string;
   addresses: BindAddress[];
   disabled?: boolean;
+  /** Point out the Tailscale address as the one to use. */
+  recommendTailscale?: boolean;
   onChange: (host: string) => void;
 }
 
-export function BindAddressField({ id, label, value, addresses, disabled, onChange }: Props) {
+export function BindAddressField({
+  id, label, value, addresses, disabled, recommendTailscale, onChange,
+}: Props) {
   const { t } = useI18n();
+  const name = (entry: BindAddress) => {
+    if (entry.host === LOOPBACK || entry.host === ALL_INTERFACES) {
+      return `${entry.label} (${entry.host})`;
+    }
+    if (entry.network !== 'tailscale') return entry.host;
+    return t(recommendTailscale ? 'listener.tailscaleRecommended' : 'listener.tailscale', {
+      host: entry.host,
+    });
+  };
   const known = addresses.some((entry) => entry.host === value);
   return (
     <>
@@ -48,9 +61,7 @@ export function BindAddressField({ id, label, value, addresses, disabled, onChan
         >
           {addresses.map((entry) => (
             <option key={entry.host} value={entry.host}>
-              {entry.host === LOOPBACK || entry.host === ALL_INTERFACES
-                ? `${entry.label} (${entry.host})`
-                : entry.host}
+              {name(entry)}
             </option>
           ))}
           <option value={OTHER_HOST}>{t('listener.hostOther')}</option>

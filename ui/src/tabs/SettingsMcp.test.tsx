@@ -368,6 +368,48 @@ describe('MCP settings', () => {
     expect((screen.getByLabelText(t('mcp.auth')) as HTMLInputElement).disabled).toBe(true);
   });
 
+  it('suggests the Tailscale address without opening it', async () => {
+    mcp = {
+      ...mcp,
+      remote: {
+        available: true, active: false, running: false, host: null, port: null, urls: [],
+        addresses: [
+          { host: '127.0.0.1', label: 'This machine only' },
+          { host: '0.0.0.0', label: 'All interfaces' },
+          { host: '192.168.0.5', label: '192.168.0.5' },
+          { host: '100.84.68.105', label: '100.84.68.105', network: 'tailscale' },
+        ],
+      },
+    };
+    const user = userEvent.setup();
+    render(<McpSection />);
+    const bind = await screen.findByLabelText(t('mcp.remoteBind')) as HTMLSelectElement;
+    expect(bind.value).toBe('100.84.68.105');
+    expect(bind.selectedOptions[0].textContent)
+      .toBe(t('listener.tailscaleRecommended', { host: '100.84.68.105' }));
+    expect((screen.getByLabelText(t('mcp.remoteEnable')) as HTMLInputElement).checked).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+
+    await user.selectOptions(bind, '0.0.0.0');
+    expect(screen.getByText(t('mcp.remoteExposedAll'))).toBeTruthy();
+  });
+
+  it('keeps a saved address over the Tailscale one', async () => {
+    mcp = {
+      ...mcp,
+      remote: {
+        available: true, active: true, running: true, host: '192.168.0.5', port: 12955, urls: [],
+        addresses: [
+          { host: '192.168.0.5', label: '192.168.0.5' },
+          { host: '100.84.68.105', label: '100.84.68.105', network: 'tailscale' },
+        ],
+      },
+    };
+    render(<McpSection />);
+    expect((await screen.findByLabelText(t('mcp.remoteBind')) as HTMLSelectElement).value)
+      .toBe('192.168.0.5');
+  });
+
   it('shows remote access as closed by Lockdown Mode and refuses to open it', async () => {
     mcp = {
       ...mcp,
