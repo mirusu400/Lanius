@@ -293,6 +293,7 @@ export type EngineEvent =
   | { type: 'flow.annotation'; data: { id: string; bookmarked: boolean; annotation_color: HistoryColor | null } }
   | { type: 'flows.cleared'; data: Record<string, never> }
   | { type: 'flows.responses_removed'; data: { count: number } }
+  | { type: 'flows.imported'; data: { count: number } }
   | { type: 'search_index.changed'; data: { index_bodies: boolean } }
   | { type: 'project.imported'; data: { flows: number; scope: number; workspace: number } }
   // This client lagged and the engine dropped this many events for it.
@@ -359,7 +360,7 @@ export type EngineEvent =
     };
 
 /** Tools that send their own requests into the history. */
-export type FlowTool = 'replay' | 'fuzzer';
+export type FlowTool = 'replay' | 'fuzzer' | 'import';
 
 export interface FlowFilters {
   host?: string;

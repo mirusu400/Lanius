@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   clearFlows,
   deleteFlows,
+  harFilename,
+  saveHar,
   getReplayRequest,
   getFlow,
   getInterceptState,
@@ -448,6 +450,7 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
               resync();
               return;
             case 'project.imported':
+            case 'flows.imported':
               historyAnchor.current = undefined;
               historyCursors.current = {};
               historyPageRef.current = 0;
@@ -626,6 +629,22 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
       showToast({ message: t('history.annotationFailed', { message: (err as Error).message }), tone: 'error' });
     }
   }, [reload, showToast, t]);
+
+  const exportHar = useCallback(async (targets: FlowSummary[]) => {
+    const filename = harFilename();
+    // Oldest first, as HAR viewers expect, whatever the table is sorted by.
+    const ids = [...targets].sort((a, b) => (a.started_at ?? 0) - (b.started_at ?? 0)).map((flow) => flow.id);
+    try {
+      const path = await saveHar(ids, filename, t('har.export'));
+      if (path === null) return;
+      showToast({
+        message: path ? t('project.savedFile', { path }) : t('toast.exportReady', { filename }),
+        tone: 'success', category: 'history',
+      });
+    } catch (err) {
+      setError(rawMsg((err as Error).message));
+    }
+  }, [showToast, t]);
 
   /** One change to several flows, reported once. */
   const updateAnnotations = useCallback(async (
@@ -968,6 +987,7 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
                       // As with one row: removing the bookmark removes its highlight.
                       : { bookmarked: false, annotation_color: null }),
                     setColor: (targets, color) => void updateAnnotations(targets, { annotation_color: color }),
+                    exportHar: (targets) => void exportHar(targets),
                     deleteFlows: (targets) => setPendingDelete(targets),
                   })
               : menu.target
@@ -993,6 +1013,7 @@ export function ProxyTab({ methodFilterRequest }: { methodFilterRequest?: ProxyN
                       text,
                       t('menu.copied'),
                     ),
+                    exportHar: (flow) => void exportHar([flow]),
                     deleteFlow: (flow) => setPendingDelete([flow]),
                     toggleBookmark,
                     setColor: (flow, color) => void updateAnnotation(flow, { annotation_color: color }),

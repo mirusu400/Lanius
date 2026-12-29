@@ -48,6 +48,19 @@ cannot preserve arbitrary binary bytes. Projects above that limit receive an
 error instead of a silently shortened JSON export. A second JSON button leaves
 the capture out when you only want to pass on a scope and a set of requests.
 
+**Export history as HAR** writes the HTTP history as a HAR 1.2 file, which
+browsers and most HTTP tools can open. To export only some requests, select them
+in HTTP history and use the right-click menu. The file contains cookies,
+tokens and bodies as captured, so check it before sharing. WebSocket and TCP
+messages are left out.
+
+**Import HAR** adds the requests of a HAR file, for example one saved from a
+browser's network panel, to the current history. Nothing is sent and nothing is
+replaced. Imported requests show **Import** in the Tool column, keep their
+original time, and can be hidden with the filter. HAR stores response bodies
+decoded, so their Content-Encoding header is removed. Entries that are not valid
+HTTP requests are skipped and counted.
+
 **Import project** accepts JSON exports and `.sqlite`, `.sqlite3`, or `.db`
 Lanius backups. SQLite restores the complete capture, including binary bodies,
 WebSocket messages, bookmarks, issues and saved payload lists. Older backups

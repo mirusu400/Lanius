@@ -1472,6 +1472,42 @@ export function exportProject(includeFlows = true): Promise<Record<string, unkno
   return request(`/api/project/export?include_flows=${includeFlows}`);
 }
 
+/** The most requests one HAR export takes by selection. */
+export const MAX_HAR_SELECTION = 1000;
+
+/** Save history as HAR: the given flows, or all of it without ids. Resolves
+ * to the saved path, null when cancelled, or undefined for a browser download. */
+export async function saveHar(
+  ids: string[] | null, defaultName: string, title: string,
+): Promise<string | null | undefined> {
+  const internals = shell();
+  if (internals) {
+    return await internals.invoke('save_har_file', { ids, defaultName, title }) as string | null;
+  }
+  const res = await apiFetch(ids ? `/api/har?${new URLSearchParams({ ids: ids.join(',') })}` : '/api/har');
+  if (!res.ok) throw new Error(await errorDetail(res));
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = defaultName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return undefined;
+}
+
+export function harFilename(): string {
+  return `lanius-${new Date().toISOString().slice(0, 10)}.har`;
+}
+
+/** Add the requests of a HAR file to the history. */
+export function importHar(file: File): Promise<{ flows: number; skipped: number }> {
+  return request('/api/har', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: file,
+  });
+}
+
 export async function downloadProjectBackup(): Promise<Blob> {
   const res = await apiFetch('/api/project/backup');
   if (!res.ok) throw new Error(await errorDetail(res));

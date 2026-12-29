@@ -77,6 +77,7 @@ describe('menu for several selected flows', () => {
   it('acts on every selected flow and leaves single-request tools out', () => {
     const actions = {
       sendToReplay: vi.fn(), copy: vi.fn(), setBookmarked: vi.fn(), setColor: vi.fn(), deleteFlows: vi.fn(),
+      exportHar: vi.fn(),
     };
     const items = flowsMenuItems(several, t, actions);
     const labels = items.map((item) => item.label);
@@ -87,6 +88,7 @@ describe('menu for several selected flows', () => {
       t('history.unbookmarkSelected', { count: '1' }),
       t('history.highlight'),
       t('history.copySelectedUrls', { count: '2' }),
+      t('history.exportSelectedHar', { count: '2' }),
       t('history.deleteSelected', { count: '2' }),
     ]);
     expect(items[0].disabled).toBe(true);
@@ -100,8 +102,10 @@ describe('menu for several selected flows', () => {
     expect(actions.setColor).toHaveBeenCalledWith(several, 'red');
     items[5].onSelect?.();
     expect(actions.copy).toHaveBeenCalledWith('https://example.test/x\nhttps://example.test/y');
-    expect(items[6].danger).toBe(true);
     items[6].onSelect?.();
+    expect(actions.exportHar).toHaveBeenCalledWith(several);
+    expect(items[7].danger).toBe(true);
+    items[7].onSelect?.();
     expect(actions.deleteFlows).toHaveBeenCalledWith(several);
   });
 });

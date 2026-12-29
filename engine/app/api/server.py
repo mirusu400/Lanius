@@ -65,7 +65,7 @@ from ..plugin_packages import (
 )
 from ..plugin_catalogue import PluginCatalogueError
 from ..plugin_samples import bundled_sample_archive, bundled_samples
-from .. import codegen
+from .. import codegen, har
 from .. import inspector
 from ..build_info import build_info
 from ..burp_import import BurpImportPlan, convert_burp_settings, is_burp_settings
@@ -116,6 +116,8 @@ logger = logging.getLogger(__name__)
 SENSITIVE_HEADERS = codegen.SECRET_HEADERS
 # Flows per batch in a streamed JSON export; each batch is decoded off the loop.
 EXPORT_BATCH_SIZE = 200
+MAX_HAR_BYTES = 512 * 1024 * 1024
+MAX_HAR_SELECTION = 1000
 
 # Bearer token MCP clients must send. Absent means no MCP authentication,
 # which is the default. A local secret: never exported or imported.
@@ -557,6 +559,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "fuzzer.finished",
         "flows.cleared",
         "flows.deleted",
+        "flows.imported",
     )
 
     def _log_event(event_type: str, data: Any) -> None:
@@ -1308,6 +1311,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.to_thread(prepared.cleanup)
             if upload_path is not None:
                 await asyncio.to_thread(upload_path.unlink, missing_ok=True)
+
+    @app.get("/api/har")
+    async def export_har(ids: str | None = None) -> Response:
+        """HTTP history as a HAR file: all of it, or the comma-separated ids."""
+        if ids is not None:
+            flow_ids = ids.split(",")
+            if len(flow_ids) > MAX_HAR_SELECTION:
+                raise HTTPException(status_code=422, detail="too many requests selected")
+        else:
+            if await asyncio.to_thread(store.count) > 100_000:
+                raise HTTPException(status_code=413, detail="HAR export is limited to 100,000 flows")
+            flow_ids = await asyncio.to_thread(store.list_ids, limit=100_000)
+            flow_ids.reverse()  # oldest first, as HAR viewers expect
+        # A small batch: every body in it is in memory at the same time.
+        batches = (store.get_many(flow_ids[at:at + 20]) for at in range(0, len(flow_ids), 20))
+        return StreamingResponse(har.write(batches), media_type="application/json")
+
+    @app.post("/api/har")
+    async def import_har(request: Request) -> dict[str, int]:
+        """Add the requests of a HAR file to the history."""
+        upload = bytearray()
+        async for chunk in request.stream():
+            upload += chunk
+            if len(upload) > MAX_HAR_BYTES:
+                raise HTTPException(status_code=413, detail="the HAR file is larger than 512 MiB")
+
+        def add() -> tuple[int, int]:
+            try:
+                found = har.entries(json.loads(upload))
+            except (ValueError, RecursionError) as exc:
+                raise HTTPException(status_code=422, detail="not a HAR file") from exc
+            added = 0
+            # Small batches: indexing the bodies for search takes most of the
+            # time, and captures wait for the database during each of them.
+            for at in range(0, len(found), 10):
+                records = [r for r in map(har.read_entry, found[at:at + 10]) if r is not None]
+                store.upsert_many(records)
+                added += len(records)
+            return added, len(found) - added
+
+        added, skipped = await asyncio.to_thread(add)
+        if added:
+            broker.publish("flows.imported", {"count": added})
+        return {"flows": added, "skipped": skipped}
 
     @app.get("/api/project/compact/hint")
     async def compact_hint() -> dict[str, Any]:

@@ -2523,3 +2523,24 @@ def test_startup_token_requirement_keeps_an_existing_token(tmp_path, monkeypatch
             state = client.get("/api/mcp").json()
             assert state["token"] == "already-there"
             assert state["remote"]["active"] is False
+
+
+def test_har_export_and_import(client) -> None:
+    seed(client, "old", path="/old", started_at=1.0)
+    seed(client, "new", path="/new", started_at=2.0)
+    exported = client.get("/api/har")
+    paths = [entry["request"]["url"] for entry in exported.json()["log"]["entries"]]
+    assert paths == ["http://example.com/old", "http://example.com/new"]
+    chosen = client.get("/api/har", params={"ids": "new,gone"}).json()["log"]["entries"]
+    assert [entry["request"]["url"] for entry in chosen] == ["http://example.com/new"]
+    assert client.get("/api/har", params={"ids": "," * 1000}).status_code == 422
+
+    document = exported.json()
+    document["log"]["entries"].append({"request": {}})
+    assert client.post("/api/har", json=document).json() == {"flows": 2, "skipped": 1}
+    items = client.get("/api/flows").json()["items"]
+    assert sorted((item["path"], item["source"]) for item in items) == [
+        ("/new", "import"), ("/new", "proxy"), ("/old", "import"), ("/old", "proxy"),
+    ]
+    for bad in (b"{", b"[]", b"[" * 200_000, b"\xff"):
+        assert client.post("/api/har", content=bad).status_code == 422

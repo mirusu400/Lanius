@@ -3,6 +3,9 @@
 import { useState } from 'react';
 import {
   exportProject,
+  harFilename,
+  importHar,
+  saveHar,
   getLockdown,
   importProjectFile,
   downloadProjectBackup,
@@ -47,7 +50,7 @@ export function ProjectSection({ project, onSaveProject, onSwitchProject, switch
   const { t } = useI18n();
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
-  const [activeExport, setActiveExport] = useState<'database' | 'json' | 'settings' | null>(null);
+  const [activeExport, setActiveExport] = useState<'database' | 'json' | 'settings' | 'har' | null>(null);
   const [note, setNote] = useState<Message | null>(null);
   const [error, setError] = useState<Message | null>(null);
   const [switchOpen, setSwitchOpen] = useState(false);
@@ -144,6 +147,45 @@ export function ProjectSection({ project, onSaveProject, onSwitchProject, switch
     }
   };
 
+  const exportHar = async () => {
+    setActiveExport('har');
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const filename = harFilename();
+      const path = await saveHar(null, filename, t('har.export'));
+      if (path === null) return;
+      const saved = path ? msg('project.savedFile', { path }) : null;
+      setNote(saved);
+      showToast({
+        message: renderMessage(saved, t) ?? t('toast.exportReady', { filename }),
+        tone: 'success', category: 'project',
+      });
+    } catch (err) {
+      setError(rawMsg((err as Error).message));
+    } finally {
+      setActiveExport(null);
+      setBusy(false);
+    }
+  };
+
+  const addHar = async (file: File) => {
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const { flows, skipped } = await importHar(file);
+      const result = msg(skipped ? 'har.importedSkipped' : 'har.imported', { flows, skipped });
+      setNote(result);
+      showToast({ message: renderMessage(result, t) ?? '', tone: skipped ? 'info' : 'success', category: 'project' });
+    } catch (err) {
+      setError(msg('project.importFailed', { message: (err as Error).message }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section>
       <h3>{t('project.section')}</h3>
@@ -216,6 +258,28 @@ export function ProjectSection({ project, onSaveProject, onSwitchProject, switch
                   .then(setSettingsImport)
                   .catch((err: unknown) => setError(rawMsg(settingsImportError(err, t))));
               }
+              event.target.value = '';
+            }}
+          />
+        </label>
+      </div>
+
+      <p className="muted">{t('har.help')}</p>
+      <div className="project-actions">
+        <button type="button" disabled={busy} aria-busy={activeExport === 'har'} aria-label={t('har.export')} onClick={() => void exportHar()}>
+          {activeExport === 'har' && <Spinner label={t('project.working')} />}
+          {t('har.export')}
+        </button>
+        <label className="import-button">
+          {t('har.import')}
+          <input
+            type="file"
+            accept=".har,.json,application/json"
+            aria-label={t('har.import')}
+            disabled={busy}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void addHar(file);
               event.target.value = '';
             }}
           />
